@@ -12,109 +12,31 @@ import (
 	"testing"
 )
 
-func TestCavageVerifierReconstructsParsedRequestTransferEncoding(t *testing.T) {
-	want := "transfer-encoding: chunked"
-	raw := "POST /chunked HTTP/1.1\r\n" +
-		"Host: request.example\r\n" +
-		"Transfer-Encoding: Chunked\r\n" +
-		"Signature: " + fixedCavageHMACHeader(t, want, "transfer-encoding") + "\r\n" +
-		"\r\n" +
-		"0\r\n\r\n"
-	req := readCavageRequest(t, raw)
-	if _, ok := req.Header["Transfer-Encoding"]; ok {
-		t.Fatal("http.ReadRequest() retained Transfer-Encoding in Header")
+func TestCavageVerifierReportsTransferEncodingAndTrailerOfChunkedRequestAsMissing(t *testing.T) {
+	tests := []struct {
+		signedHeader  string
+		headerKey     string
+		signingString string
+	}{
+		{signedHeader: "transfer-encoding", headerKey: "Transfer-Encoding", signingString: "transfer-encoding: chunked"},
+		{signedHeader: "trailer", headerKey: "Trailer", signingString: "trailer: X-Trace"},
 	}
-	if !slices.Equal(req.TransferEncoding, []string{"chunked"}) {
-		t.Fatalf("TransferEncoding = %q, want [chunked]", req.TransferEncoding)
+	for _, tt := range tests {
+		t.Run(tt.signedHeader, func(t *testing.T) {
+			raw := "POST /chunked HTTP/1.1\r\n" +
+				"Host: request.example\r\n" +
+				"Transfer-Encoding: chunked\r\n" +
+				"Trailer: X-Trace\r\n" +
+				"Signature: " + fixedCavageHMACHeader(t, tt.signingString, tt.signedHeader) + "\r\n" +
+				"\r\n" +
+				"0\r\n\r\n"
+			req := readCavageRequest(t, raw)
+			if _, ok := req.Header[tt.headerKey]; ok {
+				t.Fatalf("http.ReadRequest() retained %s in Header", tt.headerKey)
+			}
+			assertCavageRequestParseError(t, req, ErrSignedHeaderMissing)
+		})
 	}
-
-	verifyCavageRequestHMAC(t, req)
-}
-
-func TestCavageVerifierReconstructsParsedRequestTrailer(t *testing.T) {
-	t.Run("single declaration", func(t *testing.T) {
-		want := "trailer: X-Trace"
-		raw := "POST /trailer HTTP/1.1\r\n" +
-			"Host: request.example\r\n" +
-			"Transfer-Encoding: chunked\r\n" +
-			"Trailer: X-Trace\r\n" +
-			"Signature: " + fixedCavageHMACHeader(t, want, "trailer") + "\r\n" +
-			"\r\n" +
-			"0\r\n\r\n"
-		req := readCavageRequest(t, raw)
-		if _, ok := req.Header["Trailer"]; ok {
-			t.Fatal("http.ReadRequest() retained chunked Trailer in Header")
-		}
-		if !reflect.DeepEqual(req.Trailer, http.Header{"X-Trace": nil}) {
-			t.Fatalf("Trailer = %#v, want X-Trace declaration", req.Trailer)
-		}
-
-		verifyCavageRequestHMAC(t, req)
-	})
-
-	t.Run("canonicalized sorted declaration", func(t *testing.T) {
-		want := "trailer: X-Alpha,X-Zeta"
-		raw := "POST /trailers HTTP/1.1\r\n" +
-			"Host: request.example\r\n" +
-			"Transfer-Encoding: chunked\r\n" +
-			"Trailer: X-Zeta, x-alpha\r\n" +
-			"Signature: " + fixedCavageHMACHeader(t, want, "trailer") + "\r\n" +
-			"\r\n" +
-			"0\r\n\r\n"
-		req := readCavageRequest(t, raw)
-		if !reflect.DeepEqual(req.Trailer, http.Header{"X-Alpha": nil, "X-Zeta": nil}) {
-			t.Fatalf("Trailer = %#v, want canonical declaration keys", req.Trailer)
-		}
-		verifyCavageRequestHMAC(t, req)
-	})
-}
-
-func TestCavageVerifierRejectsConsumedParsedRequestTrailer(t *testing.T) {
-	t.Run("declared and undeclared trailer fields", func(t *testing.T) {
-		raw := "POST /consumed-trailer HTTP/1.1\r\n" +
-			"Host: request.example\r\n" +
-			"Transfer-Encoding: chunked\r\n" +
-			"Trailer: X-Trace\r\n" +
-			"Signature: " + fixedCavageHMACHeader(t, "trailer: X-Trace", "trailer") + "\r\n" +
-			"\r\n" +
-			"1\r\na\r\n" +
-			"0\r\n" +
-			"X-Trace: abc\r\n" +
-			"X-Extra: undeclared\r\n" +
-			"\r\n"
-		req := readCavageRequest(t, raw)
-		body, err := io.ReadAll(req.Body)
-		if err != nil {
-			t.Fatalf("io.ReadAll(Body) failed: %v", err)
-		}
-		if string(body) != "a" {
-			t.Fatalf("Body = %q, want %q", body, "a")
-		}
-		if !reflect.DeepEqual(req.Trailer, http.Header{"X-Extra": {"undeclared"}, "X-Trace": {"abc"}}) {
-			t.Fatalf("Trailer after Body EOF = %#v, want received trailer fields", req.Trailer)
-		}
-		assertCavageRequestParseError(t, req, ErrSignedHeaderMissing)
-	})
-
-	t.Run("undeclared trailer without declaration", func(t *testing.T) {
-		raw := "POST /undeclared-trailer HTTP/1.1\r\n" +
-			"Host: request.example\r\n" +
-			"Transfer-Encoding: chunked\r\n" +
-			"Signature: " + fixedCavageHMACHeader(t, "trailer: X-Sneaky", "trailer") + "\r\n" +
-			"\r\n" +
-			"1\r\na\r\n" +
-			"0\r\n" +
-			"X-Sneaky: injected\r\n" +
-			"\r\n"
-		req := readCavageRequest(t, raw)
-		if _, err := io.ReadAll(req.Body); err != nil {
-			t.Fatalf("io.ReadAll(Body) failed: %v", err)
-		}
-		if !reflect.DeepEqual(req.Trailer, http.Header{"X-Sneaky": {"injected"}}) {
-			t.Fatalf("Trailer after Body EOF = %#v, want received undeclared trailer", req.Trailer)
-		}
-		assertCavageRequestParseError(t, req, ErrSignedHeaderMissing)
-	})
 }
 
 func TestCavageVerifierUsesParsedRequestHost(t *testing.T) {
@@ -139,7 +61,7 @@ func TestCavageVerifierUsesParsedRequestHost(t *testing.T) {
 	}
 }
 
-func TestCavageRequestVerifierUsesHostTransferEncodingAndTrailerInsteadOfHeader(t *testing.T) {
+func TestCavageRequestVerifierUsesHostInsteadOfHeader(t *testing.T) {
 	t.Run("missing dedicated Host does not use Header", func(t *testing.T) {
 		req := &http.Request{
 			Header: http.Header{
@@ -171,104 +93,18 @@ func TestCavageRequestVerifierUsesHostTransferEncodingAndTrailerInsteadOfHeader(
 			t.Fatalf("VerifyHMAC() error = %v, want ErrVerification", err)
 		}
 	})
-
-	t.Run("Transfer-Encoding keeps slice order", func(t *testing.T) {
-		want := "transfer-encoding: gzip, chunked"
-		req := &http.Request{
-			Header: http.Header{
-				"Signature":         {fixedCavageHMACHeader(t, want, "transfer-encoding")},
-				"Transfer-Encoding": {"identity"},
-			},
-			TransferEncoding: []string{"gzip", "chunked"},
-		}
-		verifyCavageRequestHMAC(t, req)
-	})
-
-	t.Run("missing dedicated Transfer-Encoding does not use Header", func(t *testing.T) {
-		req := &http.Request{
-			Header: http.Header{
-				"Signature":         {fixedCavageHMACHeader(t, "transfer-encoding: identity", "transfer-encoding")},
-				"Transfer-Encoding": {"identity"},
-			},
-		}
-		verifier := newSigningStringVerifier(t)
-		_, err := verifier.ParseRequest(req)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("ParseRequest() error = %v, want ErrSignedHeaderMissing", err)
-		}
-	})
-
-	t.Run("Transfer-Encoding has no verification fallback", func(t *testing.T) {
-		req := &http.Request{
-			Header: http.Header{
-				"Signature":         {fixedCavageHMACHeader(t, "transfer-encoding: identity", "transfer-encoding")},
-				"Transfer-Encoding": {"identity"},
-			},
-			TransferEncoding: []string{"chunked"},
-		}
-		verifier := newSigningStringVerifier(t)
-		signature, err := verifier.ParseRequest(req)
-		if err != nil {
-			t.Fatalf("ParseRequest() failed: %v", err)
-		}
-		if err := verifier.VerifyHMAC(signature, signingStringVerificationKey()); !errors.Is(err, ErrVerification) {
-			t.Fatalf("VerifyHMAC() error = %v, want ErrVerification", err)
-		}
-	})
-
-	t.Run("Trailer map overrides Header", func(t *testing.T) {
-		want := "trailer: X-Alpha,X-Zeta"
-		req := &http.Request{
-			Header: http.Header{
-				"Signature": {fixedCavageHMACHeader(t, want, "trailer")},
-				"Trailer":   {"X-Ignored"},
-			},
-			Trailer: http.Header{"x-zeta": nil, "X-Alpha": nil},
-		}
-		verifyCavageRequestHMAC(t, req)
-	})
-
-	t.Run("Trailer has no verification fallback", func(t *testing.T) {
-		req := &http.Request{
-			Header: http.Header{
-				"Signature": {fixedCavageHMACHeader(t, "trailer: X-Ignored", "trailer")},
-				"Trailer":   {"X-Ignored"},
-			},
-			Trailer: http.Header{"X-Trace": nil},
-		}
-		verifier := newSigningStringVerifier(t)
-		signature, err := verifier.ParseRequest(req)
-		if err != nil {
-			t.Fatalf("ParseRequest() failed: %v", err)
-		}
-		if err := verifier.VerifyHMAC(signature, signingStringVerificationKey()); !errors.Is(err, ErrVerification) {
-			t.Fatalf("VerifyHMAC() error = %v, want ErrVerification", err)
-		}
-	})
 }
 
-func TestCavageVerifierDoesNotResolveUnsignedManagedFields(t *testing.T) {
+func TestCavageRequestVerifierDoesNotResolveUnsignedHost(t *testing.T) {
 	want := "x-test: unchanged"
-	header := http.Header{
-		"Signature": {fixedCavageHMACHeader(t, want, "x-test")},
-		"X-Test":    {"unchanged"},
-	}
-
 	req := &http.Request{
-		Host:             "invalid\nrequest-host",
-		Header:           header.Clone(),
-		TransferEncoding: []string{"invalid\nencoding"},
-		Trailer:          http.Header{"Invalid\nTrailer": nil},
+		Host: "invalid\nrequest-host",
+		Header: http.Header{
+			"Signature": {fixedCavageHMACHeader(t, want, "x-test")},
+			"X-Test":    {"unchanged"},
+		},
 	}
 	verifyCavageRequestHMAC(t, req)
-
-	res := &http.Response{
-		Request:          &http.Request{Host: "invalid\nassociated-host"},
-		Header:           header.Clone(),
-		TransferEncoding: []string{"invalid\nencoding"},
-		Trailer:          http.Header{"Invalid\nTrailer": nil},
-	}
-	verifyCavageResponseHMAC(t, res)
 }
 
 func TestCavageVerifierUsesParsedRequestContentLengthHeader(t *testing.T) {
@@ -333,67 +169,30 @@ func TestCavageVerifierPreservesParsedRequestNormalFieldValueOrder(t *testing.T)
 	verifyCavageRequestHMAC(t, req)
 }
 
-func TestCavageVerifierReconstructsParsedResponseTransferEncoding(t *testing.T) {
-	want := "transfer-encoding: chunked"
-	raw := "HTTP/1.1 200 OK\r\n" +
-		"Transfer-Encoding: Chunked\r\n" +
-		"Signature: " + fixedCavageHMACHeader(t, want, "transfer-encoding") + "\r\n" +
-		"\r\n" +
-		"0\r\n\r\n"
-	res := readCavageResponse(t, raw)
-	if _, ok := res.Header["Transfer-Encoding"]; ok {
-		t.Fatal("http.ReadResponse() retained Transfer-Encoding in Header")
+func TestCavageVerifierReportsTransferEncodingAndTrailerOfChunkedResponseAsMissing(t *testing.T) {
+	tests := []struct {
+		signedHeader  string
+		headerKey     string
+		signingString string
+	}{
+		{signedHeader: "transfer-encoding", headerKey: "Transfer-Encoding", signingString: "transfer-encoding: chunked"},
+		{signedHeader: "trailer", headerKey: "Trailer", signingString: "trailer: X-Trace"},
 	}
-	if !slices.Equal(res.TransferEncoding, []string{"chunked"}) {
-		t.Fatalf("TransferEncoding = %q, want [chunked]", res.TransferEncoding)
+	for _, tt := range tests {
+		t.Run(tt.signedHeader, func(t *testing.T) {
+			raw := "HTTP/1.1 200 OK\r\n" +
+				"Transfer-Encoding: chunked\r\n" +
+				"Trailer: X-Trace\r\n" +
+				"Signature: " + fixedCavageHMACHeader(t, tt.signingString, tt.signedHeader) + "\r\n" +
+				"\r\n" +
+				"0\r\n\r\n"
+			res := readCavageResponse(t, raw)
+			if _, ok := res.Header[tt.headerKey]; ok {
+				t.Fatalf("http.ReadResponse() retained %s in Header", tt.headerKey)
+			}
+			assertCavageResponseParseError(t, res, ErrSignedHeaderMissing)
+		})
 	}
-
-	verifyCavageResponseHMAC(t, res)
-}
-
-func TestCavageVerifierReconstructsParsedResponseTrailer(t *testing.T) {
-	want := "trailer: X-Alpha,X-Zeta"
-	raw := "HTTP/1.1 200 OK\r\n" +
-		"Transfer-Encoding: chunked\r\n" +
-		"Trailer: X-Zeta, x-alpha\r\n" +
-		"Signature: " + fixedCavageHMACHeader(t, want, "trailer") + "\r\n" +
-		"\r\n" +
-		"0\r\n\r\n"
-	res := readCavageResponse(t, raw)
-	if _, ok := res.Header["Trailer"]; ok {
-		t.Fatal("http.ReadResponse() retained chunked Trailer in Header")
-	}
-	if !reflect.DeepEqual(res.Trailer, http.Header{"X-Alpha": nil, "X-Zeta": nil}) {
-		t.Fatalf("Trailer = %#v, want canonical declaration keys", res.Trailer)
-	}
-
-	verifyCavageResponseHMAC(t, res)
-}
-
-func TestCavageResponseVerifierUsesTransferEncodingAndTrailerInsteadOfHeader(t *testing.T) {
-	t.Run("Transfer-Encoding slice overrides Header", func(t *testing.T) {
-		want := "transfer-encoding: chunked"
-		res := &http.Response{
-			Header: http.Header{
-				"Signature":         {fixedCavageHMACHeader(t, want, "transfer-encoding")},
-				"Transfer-Encoding": {"identity"},
-			},
-			TransferEncoding: []string{"chunked"},
-		}
-		verifyCavageResponseHMAC(t, res)
-	})
-
-	t.Run("Trailer map overrides Header", func(t *testing.T) {
-		want := "trailer: X-Alpha,X-Zeta"
-		res := &http.Response{
-			Header: http.Header{
-				"Signature": {fixedCavageHMACHeader(t, want, "trailer")},
-				"Trailer":   {"X-Ignored"},
-			},
-			Trailer: http.Header{"x-zeta": nil, "X-Alpha": nil},
-		}
-		verifyCavageResponseHMAC(t, res)
-	})
 }
 
 func TestCavageVerifierUsesParsedResponseContentLengthHeader(t *testing.T) {
@@ -448,7 +247,7 @@ func TestCavageVerifierUsesParsedResponseContentLengthHeader(t *testing.T) {
 	})
 }
 
-func TestCavageVerifierUsesNonChunkedResponseTrailerHeader(t *testing.T) {
+func TestCavageVerifierReadsTrailerRetainedInParsedResponseHeader(t *testing.T) {
 	want := "trailer: X-Zeta, x-alpha"
 	raw := "HTTP/1.1 200 OK\r\n" +
 		"Content-Length: 0\r\n" +
@@ -476,11 +275,9 @@ func TestCavageVerifierPreservesParsedResponseNormalFieldValueOrder(t *testing.T
 	verifyCavageResponseHMAC(t, res)
 }
 
-func TestCavageVerifierPreservesParsedManagedFieldsAfterMessageMutation(t *testing.T) {
+func TestCavageVerifierPreservesParsedHostAndFieldsAfterMessageMutation(t *testing.T) {
 	t.Run("request", func(t *testing.T) {
 		want := "host: Request.Example:8443\n" +
-			"transfer-encoding: chunked\n" +
-			"trailer: X-Alpha,X-Zeta\n" +
 			"x-test: request-original"
 		body := &receivedCountingBody{}
 		req := &http.Request{
@@ -489,17 +286,13 @@ func TestCavageVerifierPreservesParsedManagedFieldsAfterMessageMutation(t *testi
 			URL:        &url.URL{Path: "/snapshot"},
 			Host:       "Request.Example:8443",
 			Header: http.Header{
-				"Signature": {fixedCavageHMACHeader(t, want, "host transfer-encoding trailer x-test")},
+				"Signature": {fixedCavageHMACHeader(t, want, "host x-test")},
 				"X-Test":    {"request-original"},
 			},
-			Body:             body,
-			ContentLength:    -1,
-			TransferEncoding: []string{"chunked"},
-			Trailer:          http.Header{"x-zeta": nil, "X-Alpha": nil},
+			Body:          body,
+			ContentLength: -1,
 		}
 		headerBefore := req.Header.Clone()
-		trailerBefore := req.Trailer.Clone()
-		transferBefore := append([]string(nil), req.TransferEncoding...)
 		hostBefore := req.Host
 		lengthBefore := req.ContentLength
 		bodyBefore := req.Body
@@ -521,12 +314,6 @@ func TestCavageVerifierPreservesParsedManagedFieldsAfterMessageMutation(t *testi
 		if !reflect.DeepEqual(req.Header, headerBefore) {
 			t.Errorf("Header = %#v, want %#v", req.Header, headerBefore)
 		}
-		if !reflect.DeepEqual(req.Trailer, trailerBefore) {
-			t.Errorf("Trailer = %#v, want %#v", req.Trailer, trailerBefore)
-		}
-		if !slices.Equal(req.TransferEncoding, transferBefore) {
-			t.Errorf("TransferEncoding = %q, want %q", req.TransferEncoding, transferBefore)
-		}
 		if body.reads != 0 {
 			t.Errorf("Body.Read calls = %d, want 0", body.reads)
 		}
@@ -541,11 +328,6 @@ func TestCavageVerifierPreservesParsedManagedFieldsAfterMessageMutation(t *testi
 		req.ContentLength = 99
 		req.Header.Set("X-Test", "changed")
 		req.Header.Set(HeaderSignature, "malformed")
-		req.TransferEncoding[0] = "identity"
-		req.TransferEncoding = append(req.TransferEncoding, "changed")
-		req.Trailer["x-zeta"] = []string{"changed"}
-		delete(req.Trailer, "X-Alpha")
-		req.Trailer["X-Changed"] = []string{"changed"}
 		req.Body = &receivedCountingBody{}
 		if err := verifier.VerifyHMAC(signature, signingStringVerificationKey()); err != nil {
 			t.Fatalf("request mutation changed verification result: %v", err)
@@ -554,26 +336,20 @@ func TestCavageVerifierPreservesParsedManagedFieldsAfterMessageMutation(t *testi
 
 	t.Run("response", func(t *testing.T) {
 		want := "host: Response.Example:9443\n" +
-			"transfer-encoding: chunked\n" +
-			"trailer: X-Alpha,X-Zeta\n" +
 			"x-test: response-original"
 		body := &receivedCountingBody{}
 		associatedRequest := &http.Request{Method: http.MethodGet, RequestURI: "/associated", Host: "Associated.Example:9443"}
 		res := &http.Response{
 			Request: associatedRequest,
 			Header: http.Header{
-				"Signature": {fixedCavageHMACHeader(t, want, "host transfer-encoding trailer x-test")},
+				"Signature": {fixedCavageHMACHeader(t, want, "host x-test")},
 				"X-Test":    {"response-original"},
 				"Host":      {"Response.Example:9443"},
 			},
-			Body:             body,
-			ContentLength:    -1,
-			TransferEncoding: []string{"chunked"},
-			Trailer:          http.Header{"x-zeta": nil, "X-Alpha": nil},
+			Body:          body,
+			ContentLength: -1,
 		}
 		headerBefore := res.Header.Clone()
-		trailerBefore := res.Trailer.Clone()
-		transferBefore := append([]string(nil), res.TransferEncoding...)
 		requestBefore := res.Request
 		hostBefore := res.Request.Host
 		lengthBefore := res.ContentLength
@@ -599,12 +375,6 @@ func TestCavageVerifierPreservesParsedManagedFieldsAfterMessageMutation(t *testi
 		if !reflect.DeepEqual(res.Header, headerBefore) {
 			t.Errorf("Header = %#v, want %#v", res.Header, headerBefore)
 		}
-		if !reflect.DeepEqual(res.Trailer, trailerBefore) {
-			t.Errorf("Trailer = %#v, want %#v", res.Trailer, trailerBefore)
-		}
-		if !slices.Equal(res.TransferEncoding, transferBefore) {
-			t.Errorf("TransferEncoding = %q, want %q", res.TransferEncoding, transferBefore)
-		}
 		if body.reads != 0 {
 			t.Errorf("Body.Read calls = %d, want 0", body.reads)
 		}
@@ -621,11 +391,6 @@ func TestCavageVerifierPreservesParsedManagedFieldsAfterMessageMutation(t *testi
 		res.ContentLength = 99
 		res.Header.Set("X-Test", "changed")
 		res.Header.Set(HeaderSignature, "malformed")
-		res.TransferEncoding[0] = "identity"
-		res.TransferEncoding = append(res.TransferEncoding, "changed")
-		res.Trailer["x-zeta"] = []string{"changed"}
-		delete(res.Trailer, "X-Alpha")
-		res.Trailer["X-Changed"] = []string{"changed"}
 		res.Body = &receivedCountingBody{}
 		if err := verifier.VerifyHMAC(signature, signingStringVerificationKey()); err != nil {
 			t.Fatalf("response mutation changed verification result: %v", err)
@@ -633,101 +398,42 @@ func TestCavageVerifierPreservesParsedManagedFieldsAfterMessageMutation(t *testi
 	})
 }
 
-func TestCavageVerifierDoesNotModifyInputOnReceivedManagedFieldError(t *testing.T) {
-	t.Run("request", func(t *testing.T) {
-		body := &receivedCountingBody{}
-		req := &http.Request{
-			Host: "request.example",
-			Header: http.Header{
-				"Signature":         {fixedCavageHMACHeader(t, "transfer-encoding: identity", "transfer-encoding")},
-				"Transfer-Encoding": {"identity"},
-			},
-			Body:          body,
-			ContentLength: 7,
-			Trailer:       http.Header{"X-Trace": {"unchanged"}},
-		}
-		headerBefore := req.Header.Clone()
-		trailerBefore := req.Trailer.Clone()
-		bodyBefore := req.Body
+func TestCavageRequestVerifierDoesNotModifyRequestWhenHostIsMissing(t *testing.T) {
+	body := &receivedCountingBody{}
+	req := &http.Request{
+		Header: http.Header{
+			"Signature": {fixedCavageHMACHeader(t, "host: header.example", "host")},
+			"Host":      {"header.example"},
+		},
+		Body:          body,
+		ContentLength: 7,
+	}
+	headerBefore := req.Header.Clone()
+	bodyBefore := req.Body
 
-		verifier := newSigningStringVerifier(t)
-		_, err := verifier.ParseRequest(req)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("ParseRequest() error = %v, want ErrSignedHeaderMissing", err)
-		}
-		if req.Body != bodyBefore {
-			t.Error("Body was replaced")
-		}
-		if body.reads != 0 {
-			t.Errorf("Body.Read calls = %d, want 0", body.reads)
-		}
-		if body.closes != 0 {
-			t.Errorf("Body.Close calls = %d, want 0", body.closes)
-		}
-		if req.Host != "request.example" {
-			t.Errorf("Host = %q, want %q", req.Host, "request.example")
-		}
-		if req.ContentLength != 7 {
-			t.Errorf("ContentLength = %d, want 7", req.ContentLength)
-		}
-		if !reflect.DeepEqual(req.Header, headerBefore) {
-			t.Errorf("Header = %#v, want %#v", req.Header, headerBefore)
-		}
-		if !reflect.DeepEqual(req.Trailer, trailerBefore) {
-			t.Errorf("Trailer = %#v, want %#v", req.Trailer, trailerBefore)
-		}
-		if req.TransferEncoding != nil {
-			t.Errorf("TransferEncoding = %q, want nil", req.TransferEncoding)
-		}
-	})
-
-	t.Run("response", func(t *testing.T) {
-		body := &receivedCountingBody{}
-		associatedRequest := &http.Request{Method: http.MethodGet, Host: "response.example"}
-		res := &http.Response{
-			Request: associatedRequest,
-			Header: http.Header{
-				"Signature":         {fixedCavageHMACHeader(t, "transfer-encoding: identity", "transfer-encoding")},
-				"Transfer-Encoding": {"identity"},
-			},
-			Body:          body,
-			ContentLength: 7,
-			Trailer:       http.Header{"X-Trace": {"unchanged"}},
-		}
-		headerBefore := res.Header.Clone()
-		trailerBefore := res.Trailer.Clone()
-		bodyBefore := res.Body
-
-		verifier := newSigningStringVerifier(t)
-		_, err := verifier.ParseResponse(res)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("ParseResponse() error = %v, want ErrSignedHeaderMissing", err)
-		}
-		if res.Request != associatedRequest {
-			t.Error("associated Request was replaced")
-		}
-		if res.Body != bodyBefore {
-			t.Error("Body was replaced")
-		}
-		if body.reads != 0 {
-			t.Errorf("Body.Read calls = %d, want 0", body.reads)
-		}
-		if body.closes != 0 {
-			t.Errorf("Body.Close calls = %d, want 0", body.closes)
-		}
-		if res.ContentLength != 7 {
-			t.Errorf("ContentLength = %d, want 7", res.ContentLength)
-		}
-		if !reflect.DeepEqual(res.Header, headerBefore) {
-			t.Errorf("Header = %#v, want %#v", res.Header, headerBefore)
-		}
-		if !reflect.DeepEqual(res.Trailer, trailerBefore) {
-			t.Errorf("Trailer = %#v, want %#v", res.Trailer, trailerBefore)
-		}
-		if res.TransferEncoding != nil {
-			t.Errorf("TransferEncoding = %q, want nil", res.TransferEncoding)
-		}
-	})
+	verifier := newSigningStringVerifier(t)
+	_, err := verifier.ParseRequest(req)
+	if !errors.Is(err, ErrSignedHeaderMissing) {
+		t.Fatalf("ParseRequest() error = %v, want ErrSignedHeaderMissing", err)
+	}
+	if req.Body != bodyBefore {
+		t.Error("Body was replaced")
+	}
+	if body.reads != 0 {
+		t.Errorf("Body.Read calls = %d, want 0", body.reads)
+	}
+	if body.closes != 0 {
+		t.Errorf("Body.Close calls = %d, want 0", body.closes)
+	}
+	if req.Host != "" {
+		t.Errorf("Host = %q, want empty", req.Host)
+	}
+	if req.ContentLength != 7 {
+		t.Errorf("ContentLength = %d, want 7", req.ContentLength)
+	}
+	if !reflect.DeepEqual(req.Header, headerBefore) {
+		t.Errorf("Header = %#v, want %#v", req.Header, headerBefore)
+	}
 }
 
 func readCavageRequest(t *testing.T, raw string) *http.Request {

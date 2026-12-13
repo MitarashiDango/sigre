@@ -18,9 +18,10 @@ import (
 // of the compatibility guarantee; callers must not use it to classify errors.
 var (
 	// ErrInvalidHTTPMessage is returned when an HTTP message is nil or incomplete,
-	// a field value contains a forbidden control character, a signed field's value
-	// cannot be determined or conflicts with what net/http sends, or
-	// (request-target) cannot be derived. It is also returned when a
+	// a field value contains a forbidden control character, or (request-target)
+	// cannot be derived. When signing, it is also returned when a signed field is
+	// stored under a non-canonical map key or its value cannot be derived from the
+	// message as described for [CavageSigner]. It is also returned when a
 	// [CavageSignature] is nil or was not parsed by the verifier using it.
 	ErrInvalidHTTPMessage = errors.New("invalid HTTP message")
 	// ErrMissingSignature is returned when no signature is found in the sources
@@ -89,8 +90,9 @@ var (
 	// ErrInvalidSignaturePlacement is returned when a signing placement is invalid
 	// or would make the Cavage signature source ambiguous.
 	ErrInvalidSignaturePlacement = errors.New("invalid signature placement")
-	// ErrInvalidSigningOptions is returned when signing options are inconsistent
-	// or select a wire representation that is incompatible with the trusted algorithm.
+	// ErrInvalidSigningOptions is returned when signing options are inconsistent,
+	// list a field that cannot be signed, such as transfer-encoding or trailer, or
+	// select a wire representation that is incompatible with the trusted algorithm.
 	ErrInvalidSigningOptions = errors.New("invalid signing options")
 )
 

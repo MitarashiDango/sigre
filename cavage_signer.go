@@ -36,8 +36,9 @@ type CavageSigningOptions struct {
 	// AdditionalHeaders appends fields, in order, to the strict request or
 	// response defaults. Names are case-insensitive and are emitted in lower
 	// case; pseudo-headers such as [CavageExpires] may be listed. A name that is
-	// not a valid field name or is already in the list is rejected. It cannot be
-	// combined with [CavageSigningCompatibility.ExactHeaders] or
+	// not a valid field name, is transfer-encoding or trailer, or is already in
+	// the list is rejected. It cannot be combined with
+	// [CavageSigningCompatibility.ExactHeaders] or
 	// [CavageSigningCompatibility.OmitHeaders].
 	AdditionalHeaders []string
 	// ExpiresAfter sets expires to the current time plus this duration. Whole-second
@@ -121,18 +122,18 @@ type CavageExtensionAlgorithm struct {
 // value containing an ASCII control character other than horizontal tab causes
 // [ErrInvalidHTTPMessage].
 //
-// The host, content-length, transfer-encoding, and trailer fields of a request,
-// and the content-length, transfer-encoding, and trailer fields of a response,
-// are signed with the values that [http.Request.Write] or [http.Response.Write]
-// will send rather than with Header values. If Header also contains one of these
-// signed fields, it must hold exactly one value matching the value that will be
-// sent, after trimming leading and trailing spaces and tabs and applying the
-// same host normalization. Otherwise signing fails with [ErrInvalidHTTPMessage].
-// Signing never reads Body.
-// When a signed value depends on whether Body is empty, signing fails with
-// [ErrInvalidHTTPMessage]; use nil or [http.NoBody] for an empty Body, or set a
-// positive ContentLength or an explicit TransferEncoding. The host field of a
-// response is read from Header like any other field.
+// The host field of a request and the content-length field of a request or
+// response are not read from Header, because [http.Request.Write] and
+// [http.Response.Write] do not send those Header values. The request host is
+// signed with req.Host, or req.URL.Host when req.Host is empty, in the form
+// that [http.Request.Write] sends; a request with a nil URL causes
+// [ErrInvalidHTTPMessage]. The content-length field is signed with
+// ContentLength in decimal, and only when Body is neither nil nor
+// [http.NoBody], ContentLength is positive, and TransferEncoding is empty;
+// otherwise signing fails with [ErrInvalidHTTPMessage]. The host field of a
+// response is read from Header like any other field. The transfer-encoding and
+// trailer fields cannot be signed, and listing either causes
+// [ErrInvalidSigningOptions]. Signing never reads Body.
 //
 // A message that already contains a Cavage signature in Signature, or in an
 // Authorization value using the Signature scheme, is rejected with
@@ -607,6 +608,12 @@ func normalizeUniqueCavageSigningHeaders(headers, existing []string) ([]string, 
 		name, err := normalizeCavageSignedHeaderName(configuredName)
 		if err != nil {
 			return nil, invalidCavageSigningOptions("invalid signed header %q: %v", configuredName, err)
+		}
+		// Transfer-Encoding describes how each hop frames the message, and Trailer is
+		// only meaningful with framing that carries a trailer section; intermediaries
+		// may change or remove both, and HTTP/2 does not send Transfer-Encoding.
+		if name == "transfer-encoding" || name == "trailer" {
+			return nil, invalidCavageSigningOptions("signed header %q depends on per-hop message framing and cannot be signed", configuredName)
 		}
 		if _, duplicate := seen[name]; duplicate {
 			return nil, invalidCavageSigningOptions("duplicate signed header %q", configuredName)

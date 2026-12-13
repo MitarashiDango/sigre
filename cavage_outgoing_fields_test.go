@@ -215,65 +215,9 @@ func TestCavageRequestSignerRejectsHostWithoutURL(t *testing.T) {
 	}
 }
 
-func TestCavageRequestSignerRejectsOutgoingHostConflictWithoutMutation(t *testing.T) {
-	body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-	req := &http.Request{
-		Method:        "POST",
-		URL:           &url.URL{Scheme: "https", Host: "url.example", Path: "/inbox"},
-		Host:          "real.example",
-		Header:        http.Header{"Host": []string{"signed.example"}},
-		Body:          body,
-		ContentLength: 3,
-	}
-	beforeURL := *req.URL
-	beforeHeader := req.Header.Clone()
-	beforeHost := req.Host
-	beforeContentLength := req.ContentLength
-
-	err := NewCavageSigner().SignRequestWithHMAC(
-		req,
-		signingStringHMACSigningKey("host-conflict-key"),
-		CavageSignaturePlacementSignature,
-		signingStringOptions([]string{"host"}),
-	)
-	if !errors.Is(err, ErrInvalidHTTPMessage) {
-		t.Fatalf("SignRequestWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
-	}
-	if req.Host != beforeHost || req.ContentLength != beforeContentLength || *req.URL != beforeURL {
-		t.Fatalf("request fields changed after failed signing: %#v", req)
-	}
-	if !reflect.DeepEqual(req.Header, beforeHeader) {
-		t.Fatalf("Header changed after failed signing\ngot:  %#v\nwant: %#v", req.Header, beforeHeader)
-	}
-	if req.Body != body || body.reads != 0 || body.closes != 0 {
-		t.Fatalf("Body changed or was used: body=%p reads=%d closes=%d", req.Body, body.reads, body.closes)
-	}
-	if req.Header.Get(HeaderSignature) != "" {
-		t.Fatalf("Signature was added after failed signing: %q", req.Header.Get(HeaderSignature))
-	}
-}
-
-func TestCavageRequestSignerAcceptsRedundantHostOnlyUnderCanonicalKey(t *testing.T) {
-	t.Run("matching normalized canonical value is accepted", func(t *testing.T) {
-		req := &http.Request{
-			Method: "GET",
-			URL:    &url.URL{Scheme: "https", Host: "unused.example", Path: "/"},
-			Host:   "münich.example",
-			Header: http.Header{"Host": []string{"xn--mnich-kva.example"}},
-		}
-		if err := NewCavageSigner().SignRequestWithHMAC(
-			req,
-			signingStringHMACSigningKey("matching-host-key"),
-			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"host"}),
-		); err != nil {
-			t.Fatalf("SignRequestWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "host: xn--mnich-kva.example")
-	})
-
+func TestCavageRequestSignerRejectsHostUnderNonCanonicalMapKey(t *testing.T) {
 	for _, key := range []string{"host", "HOST", "hOsT"} {
-		t.Run("noncanonical map key "+key+" is rejected", func(t *testing.T) {
+		t.Run(key, func(t *testing.T) {
 			req := &http.Request{
 				Method: "GET",
 				URL:    &url.URL{Scheme: "https", Host: "example.test", Path: "/"},
@@ -296,664 +240,282 @@ func TestCavageRequestSignerAcceptsRedundantHostOnlyUnderCanonicalKey(t *testing
 	}
 }
 
-func TestCavageRequestSignerUsesOutgoingContentLength(t *testing.T) {
-	t.Run("known positive length from NewRequest", func(t *testing.T) {
-		req, err := http.NewRequest("POST", "https://example.test/inbox", strings.NewReader("abc"))
-		if err != nil {
-			t.Fatalf("http.NewRequest() failed: %v", err)
-		}
-		if _, ok := req.Header["Content-Length"]; ok {
-			t.Fatal("test setup unexpectedly copied Content-Length into Header")
-		}
-		if err := NewCavageSigner().SignRequestWithHMAC(
-			req,
-			signingStringHMACSigningKey("request-content-length-key"),
-			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"content-length"}),
-		); err != nil {
-			t.Fatalf("SignRequestWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "content-length: 3")
-
-		wireReq, err := http.NewRequest("POST", "https://example.test/inbox", strings.NewReader("abc"))
-		if err != nil {
-			t.Fatalf("http.NewRequest() for wire comparison failed: %v", err)
-		}
-		assertOutgoingWireField(t, writeOutgoingRequest(t, wireReq), "Content-Length", []string{"3"})
-	})
-
-	t.Run("POST known zero emits field", func(t *testing.T) {
-		req := outgoingTestRequest("POST")
-		if err := NewCavageSigner().SignRequestWithHMAC(
-			req,
-			signingStringHMACSigningKey("request-zero-key"),
-			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"content-length"}),
-		); err != nil {
-			t.Fatalf("SignRequestWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "content-length: 0")
-		assertOutgoingWireField(t, writeOutgoingRequest(t, outgoingTestRequest("POST")), "Content-Length", []string{"0"})
-	})
-
-	for _, tt := range []struct {
-		name string
-		req  func() *http.Request
-	}{
-		{
-			name: "GET known zero omits field and is rejected",
-			req: func() *http.Request {
-				return outgoingTestRequest("GET")
-			},
-		},
-		{
-			name: "chunked omits field and is rejected",
-			req: func() *http.Request {
-				req := outgoingTestRequest("POST")
-				req.Body = io.NopCloser(strings.NewReader("abc"))
-				req.ContentLength = 3
-				req.TransferEncoding = []string{"chunked"}
-				return req
-			},
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			req := tt.req()
-			err := NewCavageSigner().SignRequestWithHMAC(
-				req,
-				signingStringHMACSigningKey("request-missing-length-key"),
-				CavageSignaturePlacementSignature,
-				signingStringOptions([]string{"content-length"}),
-			)
-			if !errors.Is(err, ErrSignedHeaderMissing) {
-				t.Fatalf("SignRequestWithHMAC() error = %v, want ErrSignedHeaderMissing", err)
-			}
-			assertOutgoingWireField(t, writeOutgoingRequest(t, tt.req()), "Content-Length", nil)
-		})
-	}
-}
-
-func TestCavageRequestSignerAcceptsRedundantContentLengthOnlyWhenMatching(t *testing.T) {
-	tests := []struct {
-		name      string
-		header    string
-		wantError bool
-	}{
-		{name: "matching redundant value is accepted", header: "3"},
-		{name: "conflicting ignored value is rejected", header: "4", wantError: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req, err := http.NewRequest("POST", "https://example.test/inbox", strings.NewReader("abc"))
-			if err != nil {
-				t.Fatalf("http.NewRequest() failed: %v", err)
-			}
-			req.Header["Content-Length"] = []string{tt.header}
-			err = NewCavageSigner().SignRequestWithHMAC(
-				req,
-				signingStringHMACSigningKey("request-length-conflict-key"),
-				CavageSignaturePlacementSignature,
-				signingStringOptions([]string{"content-length"}),
-			)
-			if tt.wantError {
-				if !errors.Is(err, ErrInvalidHTTPMessage) {
-					t.Fatalf("SignRequestWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
-				}
-				if req.Header.Get(HeaderSignature) != "" {
-					t.Fatalf("Signature was added after failed signing: %q", req.Header.Get(HeaderSignature))
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("SignRequestWithHMAC() failed: %v", err)
-			}
-			assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "content-length: 3")
-		})
-	}
-}
-
-func TestCavageRequestSignerUsesOutgoingTransferEncodingAndTrailer(t *testing.T) {
-	t.Run("explicit chunked", func(t *testing.T) {
+func TestCavageSignerIgnoresHostAndContentLengthInHeader(t *testing.T) {
+	t.Run("request", func(t *testing.T) {
 		body := &outgoingCountingBody{reader: strings.NewReader("abc")}
 		req := outgoingTestRequest("POST")
+		req.Host = "real.example"
 		req.Body = body
 		req.ContentLength = 3
-		req.TransferEncoding = []string{"chunked"}
+		req.Header["Host"] = []string{"header.example"}
+		req.Header["Content-Length"] = []string{"999"}
+		wantHeader := req.Header.Clone()
 		if err := NewCavageSigner().SignRequestWithHMAC(
 			req,
-			signingStringHMACSigningKey("request-transfer-key"),
+			signingStringHMACSigningKey("request-header-ignored-key"),
 			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"transfer-encoding"}),
+			signingStringOptions([]string{"host", "content-length"}),
 		); err != nil {
 			t.Fatalf("SignRequestWithHMAC() failed: %v", err)
 		}
-		assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "transfer-encoding: chunked")
+		assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "host: real.example\ncontent-length: 3")
+		wantHeader.Set(HeaderSignature, req.Header.Get(HeaderSignature))
+		if !reflect.DeepEqual(req.Header, wantHeader) {
+			t.Fatalf("signing modified fields other than Signature\ngot:  %#v\nwant: %#v", req.Header, wantHeader)
+		}
 		if body.reads != 0 || body.closes != 0 {
 			t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
 		}
 
-		wireReq := outgoingTestRequest("POST")
-		wireReq.Body = io.NopCloser(strings.NewReader("abc"))
-		wireReq.ContentLength = 3
-		wireReq.TransferEncoding = []string{"chunked"}
-		assertOutgoingWireField(t, writeOutgoingRequest(t, wireReq), "Transfer-Encoding", []string{"chunked"})
+		wire := writeOutgoingRequest(t, req)
+		assertOutgoingWireField(t, wire, "Host", []string{"real.example"})
+		assertOutgoingWireField(t, wire, "Content-Length", []string{"3"})
 	})
 
-	t.Run("automatic chunked for POST is deterministic", func(t *testing.T) {
-		body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-		req := outgoingTestRequest("POST")
-		req.Body = body
-		req.ContentLength = 0
-		if err := NewCavageSigner().SignRequestWithHMAC(
-			req,
-			signingStringHMACSigningKey("request-auto-transfer-key"),
-			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"transfer-encoding"}),
-		); err != nil {
-			t.Fatalf("SignRequestWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "transfer-encoding: chunked")
-		if body.reads != 0 || body.closes != 0 {
-			t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
-		}
-	})
-
-	t.Run("nil Body removes explicit chunked encoding and is rejected", func(t *testing.T) {
-		req := outgoingTestRequest("POST")
-		req.TransferEncoding = []string{"chunked"}
-		err := NewCavageSigner().SignRequestWithHMAC(
-			req,
-			signingStringHMACSigningKey("request-nil-body-transfer-key"),
-			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"transfer-encoding"}),
-		)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("SignRequestWithHMAC() error = %v, want ErrSignedHeaderMissing", err)
-		}
-		wireReq := outgoingTestRequest("POST")
-		wireReq.TransferEncoding = []string{"chunked"}
-		wire := writeOutgoingRequest(t, wireReq)
-		assertOutgoingWireField(t, wire, "Transfer-Encoding", nil)
-		assertOutgoingWireField(t, wire, "Content-Length", []string{"0"})
-	})
-
-	t.Run("Trailer declaration uses normalized sorted keys", func(t *testing.T) {
-		body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-		req := outgoingTestRequest("POST")
-		req.Body = body
-		req.TransferEncoding = []string{"chunked"}
-		req.Trailer = http.Header{
-			"x-zeta":  []string{"ignored"},
-			"X-Alpha": nil,
-		}
-		if err := NewCavageSigner().SignRequestWithHMAC(
-			req,
-			signingStringHMACSigningKey("request-trailer-key"),
-			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"trailer"}),
-		); err != nil {
-			t.Fatalf("SignRequestWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "trailer: X-Alpha,X-Zeta")
-		if body.reads != 0 || body.closes != 0 {
-			t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
-		}
-
-		wireReq := outgoingTestRequest("POST")
-		wireReq.Body = io.NopCloser(strings.NewReader("abc"))
-		wireReq.TransferEncoding = []string{"chunked"}
-		wireReq.Trailer = http.Header{"x-zeta": []string{"ignored"}, "X-Alpha": nil}
-		assertOutgoingWireField(t, writeOutgoingRequest(t, wireReq), "Trailer", []string{"X-Alpha,X-Zeta"})
-	})
-}
-
-func TestCavageRequestSignerRejectsMissingInvalidOrIndeterminateTransferFields(t *testing.T) {
-	t.Run("non-chunked Trailer is missing", func(t *testing.T) {
-		req := outgoingTestRequest("POST")
-		req.Trailer = http.Header{"X-Trace": nil}
-		err := NewCavageSigner().SignRequestWithHMAC(
-			req,
-			signingStringHMACSigningKey("request-missing-trailer-key"),
-			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"trailer"}),
-		)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("SignRequestWithHMAC() error = %v, want ErrSignedHeaderMissing", err)
-		}
-	})
-
-	for _, forbidden := range []string{"Content-Length", "Transfer-Encoding", "Trailer"} {
-		t.Run("forbidden Trailer key "+forbidden, func(t *testing.T) {
-			req := outgoingTestRequest("POST")
-			req.Body = io.NopCloser(strings.NewReader("abc"))
-			req.TransferEncoding = []string{"chunked"}
-			req.Trailer = http.Header{forbidden: nil}
-			err := NewCavageSigner().SignRequestWithHMAC(
-				req,
-				signingStringHMACSigningKey("request-invalid-trailer-key"),
-				CavageSignaturePlacementSignature,
-				signingStringOptions([]string{"trailer"}),
-			)
-			if !errors.Is(err, ErrInvalidHTTPMessage) {
-				t.Fatalf("SignRequestWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
-			}
-		})
-	}
-
-	t.Run("GET automatic chunking requires a Body probe", func(t *testing.T) {
-		body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-		req := outgoingTestRequest("GET")
-		req.Body = body
-		req.ContentLength = 0
-		err := NewCavageSigner().SignRequestWithHMAC(
-			req,
-			signingStringHMACSigningKey("request-indeterminate-transfer-key"),
-			CavageSignaturePlacementSignature,
-			signingStringOptions([]string{"transfer-encoding"}),
-		)
-		if !errors.Is(err, ErrInvalidHTTPMessage) || !strings.Contains(err.Error(), "Body") {
-			t.Fatalf("SignRequestWithHMAC() error = %v, want an ErrInvalidHTTPMessage explaining Body uncertainty", err)
-		}
-		if body.reads != 0 || body.closes != 0 {
-			t.Fatalf("failed signing used Body: reads=%d closes=%d", body.reads, body.closes)
-		}
-		if req.Header.Get(HeaderSignature) != "" {
-			t.Fatalf("Signature was added after failed signing: %q", req.Header.Get(HeaderSignature))
-		}
-	})
-}
-
-func TestCavageRequestSignerRejectsManagedHeaderConflicts(t *testing.T) {
-	tests := []struct {
-		name       string
-		signedName string
-		headerName string
-		header     string
-		configure  func(*http.Request)
-	}{
-		{
-			name:       "transfer-encoding",
-			signedName: "transfer-encoding",
-			headerName: "Transfer-Encoding",
-			header:     "identity",
-			configure: func(req *http.Request) {
-				req.Body = io.NopCloser(strings.NewReader("abc"))
-				req.TransferEncoding = []string{"chunked"}
-			},
-		},
-		{
-			name:       "trailer",
-			signedName: "trailer",
-			headerName: "Trailer",
-			header:     "X-Other",
-			configure: func(req *http.Request) {
-				req.Body = io.NopCloser(strings.NewReader("abc"))
-				req.TransferEncoding = []string{"chunked"}
-				req.Trailer = http.Header{"X-Trace": nil}
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := outgoingTestRequest("POST")
-			tt.configure(req)
-			req.Header[tt.headerName] = []string{tt.header}
-			before := req.Header.Clone()
-			err := NewCavageSigner().SignRequestWithHMAC(
-				req,
-				signingStringHMACSigningKey("request-managed-conflict-key"),
-				CavageSignaturePlacementSignature,
-				signingStringOptions([]string{tt.signedName}),
-			)
-			if !errors.Is(err, ErrInvalidHTTPMessage) {
-				t.Fatalf("SignRequestWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
-			}
-			if !reflect.DeepEqual(req.Header, before) {
-				t.Fatalf("Header changed after failed signing\ngot:  %#v\nwant: %#v", req.Header, before)
-			}
-		})
-	}
-}
-
-func TestCavageRequestSignerAcceptsMatchingTransferHeaders(t *testing.T) {
-	body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-	req := outgoingTestRequest("POST")
-	req.Body = body
-	req.TransferEncoding = []string{"chunked"}
-	req.Trailer = http.Header{"X-Trace": nil}
-	req.Header["Transfer-Encoding"] = []string{"chunked"}
-	req.Header["Trailer"] = []string{"X-Trace"}
-
-	if err := NewCavageSigner().SignRequestWithHMAC(
-		req,
-		signingStringHMACSigningKey("matching-transfer-key"),
-		CavageSignaturePlacementSignature,
-		signingStringOptions([]string{"transfer-encoding", "trailer"}),
-	); err != nil {
-		t.Fatalf("SignRequestWithHMAC() failed: %v", err)
-	}
-	assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "transfer-encoding: chunked\ntrailer: X-Trace")
-	if body.reads != 0 || body.closes != 0 {
-		t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
-	}
-}
-
-func TestCavageRequestSignerResolvesOnlySelectedManagedFields(t *testing.T) {
-	body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-	req := outgoingTestRequest("GET")
-	req.Body = body
-	req.ContentLength = 0
-	req.Header["Content-Length"] = []string{"999"}
-	if err := NewCavageSigner().SignRequestWithHMAC(
-		req,
-		signingStringHMACSigningKey("selected-managed-key"),
-		CavageSignaturePlacementSignature,
-		signingStringOptions([]string{"host"}),
-	); err != nil {
-		t.Fatalf("SignRequestWithHMAC() rejected an unselected Content-Length conflict: %v", err)
-	}
-	assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "host: example.test")
-	if body.reads != 0 || body.closes != 0 {
-		t.Fatalf("signing resolved an unselected transfer field: reads=%d closes=%d", body.reads, body.closes)
-	}
-}
-
-func TestCavageResponseSignerUsesOutgoingManagedFields(t *testing.T) {
-	t.Run("known positive Content-Length", func(t *testing.T) {
+	t.Run("response", func(t *testing.T) {
 		body := &outgoingCountingBody{reader: strings.NewReader("abc")}
 		res := outgoingTestResponse()
 		res.Body = body
 		res.ContentLength = 3
+		res.Header["Content-Length"] = []string{"999"}
+		wantHeader := res.Header.Clone()
 		if err := NewCavageSigner().SignResponseWithHMAC(
 			res,
-			signingStringHMACSigningKey("response-length-key"),
+			signingStringHMACSigningKey("response-header-ignored-key"),
 			signingStringOptions([]string{"content-length"}),
 		); err != nil {
 			t.Fatalf("SignResponseWithHMAC() failed: %v", err)
 		}
 		assertCavageHMACSignature(t, res.Header.Get(HeaderSignature), "content-length: 3")
+		wantHeader.Set(HeaderSignature, res.Header.Get(HeaderSignature))
+		if !reflect.DeepEqual(res.Header, wantHeader) {
+			t.Fatalf("signing modified fields other than Signature\ngot:  %#v\nwant: %#v", res.Header, wantHeader)
+		}
 		if body.reads != 0 || body.closes != 0 {
 			t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
 		}
 
-		wireRes := outgoingTestResponse()
-		wireRes.Body = io.NopCloser(strings.NewReader("abc"))
-		wireRes.ContentLength = 3
-		assertOutgoingWireField(t, writeOutgoingResponse(t, wireRes), "Content-Length", []string{"3"})
-	})
-
-	t.Run("known zero Content-Length", func(t *testing.T) {
-		res := outgoingTestResponse()
-		res.Body = nil
-		res.ContentLength = 0
-		if err := NewCavageSigner().SignResponseWithHMAC(
-			res,
-			signingStringHMACSigningKey("response-zero-key"),
-			signingStringOptions([]string{"content-length"}),
-		); err != nil {
-			t.Fatalf("SignResponseWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, res.Header.Get(HeaderSignature), "content-length: 0")
-		wireRes := outgoingTestResponse()
-		wireRes.Body = nil
-		assertOutgoingWireField(t, writeOutgoingResponse(t, wireRes), "Content-Length", []string{"0"})
-	})
-
-	t.Run("status without a body suppresses zero Content-Length and is rejected", func(t *testing.T) {
-		res := outgoingTestResponse()
-		res.Status = "204 No Content"
-		res.StatusCode = http.StatusNoContent
-		res.Body = nil
-		err := NewCavageSigner().SignResponseWithHMAC(
-			res,
-			signingStringHMACSigningKey("response-status-key"),
-			signingStringOptions([]string{"content-length"}),
-		)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("SignResponseWithHMAC() error = %v, want ErrSignedHeaderMissing", err)
-		}
-		wireRes := outgoingTestResponse()
-		wireRes.Status = "204 No Content"
-		wireRes.StatusCode = http.StatusNoContent
-		wireRes.Body = nil
-		assertOutgoingWireField(t, writeOutgoingResponse(t, wireRes), "Content-Length", nil)
-	})
-
-	t.Run("explicit chunked and Trailer", func(t *testing.T) {
-		body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-		res := outgoingTestResponse()
-		res.Body = body
-		res.ContentLength = 3
-		res.TransferEncoding = []string{"chunked"}
-		res.Trailer = http.Header{"x-zeta": nil, "X-Alpha": []string{"ignored"}}
-		if err := NewCavageSigner().SignResponseWithHMAC(
-			res,
-			signingStringHMACSigningKey("response-transfer-key"),
-			signingStringOptions([]string{"transfer-encoding", "trailer"}),
-		); err != nil {
-			t.Fatalf("SignResponseWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, res.Header.Get(HeaderSignature), "transfer-encoding: chunked\ntrailer: X-Alpha,X-Zeta")
-		if body.reads != 0 || body.closes != 0 {
-			t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
-		}
-
-		wireRes := outgoingTestResponse()
-		wireRes.Body = io.NopCloser(strings.NewReader("abc"))
-		wireRes.ContentLength = 3
-		wireRes.TransferEncoding = []string{"chunked"}
-		wireRes.Trailer = http.Header{"x-zeta": nil, "X-Alpha": []string{"ignored"}}
-		wire := writeOutgoingResponse(t, wireRes)
-		assertOutgoingWireField(t, wire, "Transfer-Encoding", []string{"chunked"})
-		assertOutgoingWireField(t, wire, "Trailer", []string{"X-Alpha,X-Zeta"})
-	})
-
-	t.Run("zero ContentLength with explicit chunked does not require a Body probe", func(t *testing.T) {
-		body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-		res := outgoingTestResponse()
-		res.Body = body
-		res.ContentLength = 0
-		res.TransferEncoding = []string{"chunked"}
-		if err := NewCavageSigner().SignResponseWithHMAC(
-			res,
-			signingStringHMACSigningKey("response-zero-chunked-key"),
-			signingStringOptions([]string{"transfer-encoding"}),
-		); err != nil {
-			t.Fatalf("SignResponseWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, res.Header.Get(HeaderSignature), "transfer-encoding: chunked")
-		if body.reads != 0 || body.closes != 0 {
-			t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
-		}
-	})
-
-	t.Run("nil Body removes explicit chunked encoding and is rejected", func(t *testing.T) {
-		res := outgoingTestResponse()
-		res.Body = nil
-		res.TransferEncoding = []string{"chunked"}
-		err := NewCavageSigner().SignResponseWithHMAC(
-			res,
-			signingStringHMACSigningKey("response-nil-body-transfer-key"),
-			signingStringOptions([]string{"transfer-encoding"}),
-		)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("SignResponseWithHMAC() error = %v, want ErrSignedHeaderMissing", err)
-		}
-		wireRes := outgoingTestResponse()
-		wireRes.Body = nil
-		wireRes.TransferEncoding = []string{"chunked"}
-		assertOutgoingWireField(t, writeOutgoingResponse(t, wireRes), "Transfer-Encoding", nil)
-	})
-
-	t.Run("HTTP/1.0 removes chunked and retains known Content-Length", func(t *testing.T) {
-		newResponse := func() *http.Response {
-			res := outgoingTestResponse()
-			res.Proto = "HTTP/1.0"
-			res.ProtoMajor = 1
-			res.ProtoMinor = 0
-			res.Body = io.NopCloser(strings.NewReader("abc"))
-			res.ContentLength = 3
-			res.TransferEncoding = []string{"chunked"}
-			return res
-		}
-
-		lengthResponse := newResponse()
-		if err := NewCavageSigner().SignResponseWithHMAC(
-			lengthResponse,
-			signingStringHMACSigningKey("response-http10-length-key"),
-			signingStringOptions([]string{"content-length"}),
-		); err != nil {
-			t.Fatalf("SignResponseWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, lengthResponse.Header.Get(HeaderSignature), "content-length: 3")
-
-		transferResponse := newResponse()
-		err := NewCavageSigner().SignResponseWithHMAC(
-			transferResponse,
-			signingStringHMACSigningKey("response-http10-transfer-key"),
-			signingStringOptions([]string{"transfer-encoding"}),
-		)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("SignResponseWithHMAC() error = %v, want ErrSignedHeaderMissing", err)
-		}
-
-		wire := writeOutgoingResponse(t, newResponse())
-		assertOutgoingWireField(t, wire, "Content-Length", []string{"3"})
-		assertOutgoingWireField(t, wire, "Transfer-Encoding", nil)
-	})
-
-	t.Run("HEAD response keeps explicit chunked Transfer-Encoding", func(t *testing.T) {
-		res := outgoingTestResponse()
-		res.Request = &http.Request{Method: "HEAD"}
-		res.Body = nil
-		res.TransferEncoding = []string{"chunked"}
-		if err := NewCavageSigner().SignResponseWithHMAC(
-			res,
-			signingStringHMACSigningKey("response-head-key"),
-			signingStringOptions([]string{"transfer-encoding"}),
-		); err != nil {
-			t.Fatalf("SignResponseWithHMAC() failed: %v", err)
-		}
-		assertCavageHMACSignature(t, res.Header.Get(HeaderSignature), "transfer-encoding: chunked")
-		wireRes := outgoingTestResponse()
-		wireRes.Request = &http.Request{Method: "HEAD"}
-		wireRes.Body = nil
-		wireRes.TransferEncoding = []string{"chunked"}
-		wire := writeOutgoingResponse(t, wireRes)
-		assertOutgoingWireField(t, wire, "Transfer-Encoding", []string{"chunked"})
-		assertOutgoingWireField(t, wire, "Content-Length", nil)
-
-		lengthResponse := outgoingTestResponse()
-		lengthResponse.Request = &http.Request{Method: "HEAD"}
-		lengthResponse.Body = nil
-		lengthResponse.TransferEncoding = []string{"chunked"}
-		err := NewCavageSigner().SignResponseWithHMAC(
-			lengthResponse,
-			signingStringHMACSigningKey("response-head-length-key"),
-			signingStringOptions([]string{"content-length"}),
-		)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("SignResponseWithHMAC() error = %v, want ErrSignedHeaderMissing", err)
-		}
+		assertOutgoingWireField(t, writeOutgoingResponse(t, res), "Content-Length", []string{"3"})
 	})
 }
 
-func TestCavageResponseSignerRejectsManagedHeaderConflicts(t *testing.T) {
-	tests := []struct {
-		name       string
-		signedName string
-		headerName string
-		header     string
-		configure  func(*http.Response)
-	}{
-		{
-			name:       "content-length",
-			signedName: "content-length",
-			headerName: "Content-Length",
-			header:     "4",
-			configure: func(res *http.Response) {
-				res.Body = io.NopCloser(strings.NewReader("abc"))
-				res.ContentLength = 3
-			},
-		},
-		{
-			name:       "transfer-encoding",
-			signedName: "transfer-encoding",
-			headerName: "Transfer-Encoding",
-			header:     "identity",
-			configure: func(res *http.Response) {
-				res.Body = io.NopCloser(strings.NewReader("abc"))
-				res.TransferEncoding = []string{"chunked"}
-			},
-		},
-		{
-			name:       "trailer",
-			signedName: "trailer",
-			headerName: "Trailer",
-			header:     "X-Other",
-			configure: func(res *http.Response) {
-				res.Body = io.NopCloser(strings.NewReader("abc"))
-				res.TransferEncoding = []string{"chunked"}
-				res.Trailer = http.Header{"X-Trace": nil}
-			},
-		},
-	}
+func TestCavageRequestSignerSignsContentLengthThatRequestWriteSends(t *testing.T) {
+	for _, method := range []string{"GET", "HEAD", "DELETE", "POST", "PUT", "PATCH", "CUSTOM"} {
+		t.Run(method, func(t *testing.T) {
+			body := &outgoingCountingBody{reader: strings.NewReader("abc")}
+			req := outgoingTestRequest(method)
+			req.Body = body
+			req.ContentLength = 3
+			if err := NewCavageSigner().SignRequestWithHMAC(
+				req,
+				signingStringHMACSigningKey("request-content-length-key"),
+				CavageSignaturePlacementSignature,
+				signingStringOptions([]string{"content-length"}),
+			); err != nil {
+				t.Fatalf("SignRequestWithHMAC() failed: %v", err)
+			}
+			assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "content-length: 3")
+			if body.reads != 0 || body.closes != 0 {
+				t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
+			}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			res := outgoingTestResponse()
-			tt.configure(res)
-			res.Header[tt.headerName] = []string{tt.header}
-			beforeHeader := res.Header.Clone()
-			beforeContentLength := res.ContentLength
-			beforeTransferEncoding := append([]string(nil), res.TransferEncoding...)
-			beforeTrailer := res.Trailer.Clone()
-			err := NewCavageSigner().SignResponseWithHMAC(
-				res,
-				signingStringHMACSigningKey("response-conflict-key"),
-				signingStringOptions([]string{tt.signedName}),
-			)
-			if !errors.Is(err, ErrInvalidHTTPMessage) {
-				t.Fatalf("SignResponseWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
-			}
-			if !reflect.DeepEqual(res.Header, beforeHeader) || res.ContentLength != beforeContentLength ||
-				!reflect.DeepEqual(res.TransferEncoding, beforeTransferEncoding) || !reflect.DeepEqual(res.Trailer, beforeTrailer) {
-				t.Fatalf("response changed after failed signing: %#v", res)
-			}
+			assertOutgoingWireField(t, writeOutgoingRequest(t, req), "Content-Length", []string{"3"})
 		})
 	}
 }
 
-func TestCavageResponseSignerRejectsIndeterminateContentLengthWithoutBodyProbe(t *testing.T) {
+func TestCavageResponseSignerSignsContentLengthThatResponseWriteSends(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		protoMinor int
+		request    *http.Request
+	}{
+		{name: "200", statusCode: http.StatusOK, protoMinor: 1},
+		{name: "204", statusCode: http.StatusNoContent, protoMinor: 1},
+		{name: "304", statusCode: http.StatusNotModified, protoMinor: 1},
+		{name: "response to HEAD", statusCode: http.StatusOK, protoMinor: 1, request: &http.Request{Method: http.MethodHead}},
+		{name: "HTTP/1.0", statusCode: http.StatusOK, protoMinor: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := &outgoingCountingBody{reader: strings.NewReader("abc")}
+			res := outgoingTestResponse()
+			res.Status = ""
+			res.StatusCode = tt.statusCode
+			res.ProtoMinor = tt.protoMinor
+			res.Request = tt.request
+			res.Body = body
+			res.ContentLength = 3
+			if err := NewCavageSigner().SignResponseWithHMAC(
+				res,
+				signingStringHMACSigningKey("response-content-length-key"),
+				signingStringOptions([]string{"content-length"}),
+			); err != nil {
+				t.Fatalf("SignResponseWithHMAC() failed: %v", err)
+			}
+			assertCavageHMACSignature(t, res.Header.Get(HeaderSignature), "content-length: 3")
+			if body.reads != 0 || body.closes != 0 {
+				t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
+			}
+
+			assertOutgoingWireField(t, writeOutgoingResponse(t, res), "Content-Length", []string{"3"})
+		})
+	}
+}
+
+func TestCavageSignerSignsSmallestPositiveContentLength(t *testing.T) {
+	t.Run("request", func(t *testing.T) {
+		req := outgoingTestRequest("POST")
+		req.Body = io.NopCloser(strings.NewReader("a"))
+		req.ContentLength = 1
+		if err := NewCavageSigner().SignRequestWithHMAC(
+			req,
+			signingStringHMACSigningKey("request-length-one-key"),
+			CavageSignaturePlacementSignature,
+			signingStringOptions([]string{"content-length"}),
+		); err != nil {
+			t.Fatalf("SignRequestWithHMAC() failed: %v", err)
+		}
+		assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "content-length: 1")
+	})
+
+	t.Run("response", func(t *testing.T) {
+		res := outgoingTestResponse()
+		res.Body = io.NopCloser(strings.NewReader("a"))
+		res.ContentLength = 1
+		if err := NewCavageSigner().SignResponseWithHMAC(
+			res,
+			signingStringHMACSigningKey("response-length-one-key"),
+			signingStringOptions([]string{"content-length"}),
+		); err != nil {
+			t.Fatalf("SignResponseWithHMAC() failed: %v", err)
+		}
+		assertCavageHMACSignature(t, res.Header.Get(HeaderSignature), "content-length: 1")
+	})
+}
+
+func TestCavageSignerRejectsContentLengthUnlessBodyHasPositiveLengthAndNoTransferEncoding(t *testing.T) {
+	tests := []struct {
+		name             string
+		body             io.ReadCloser
+		contentLength    int64
+		transferEncoding []string
+	}{
+		{name: "nil Body", body: nil, contentLength: 3},
+		{name: "http.NoBody", body: http.NoBody, contentLength: 3},
+		{name: "zero ContentLength", body: io.NopCloser(strings.NewReader("abc")), contentLength: 0},
+		{name: "negative ContentLength", body: io.NopCloser(strings.NewReader("abc")), contentLength: -1},
+		{name: "chunked TransferEncoding", body: io.NopCloser(strings.NewReader("abc")), contentLength: 3, transferEncoding: []string{"chunked"}},
+		{name: "identity TransferEncoding", body: io.NopCloser(strings.NewReader("abc")), contentLength: 3, transferEncoding: []string{"identity"}},
+	}
+	for _, tt := range tests {
+		t.Run("request with "+tt.name, func(t *testing.T) {
+			req := outgoingTestRequest("POST")
+			req.Body = tt.body
+			req.ContentLength = tt.contentLength
+			req.TransferEncoding = tt.transferEncoding
+			before := req.Header.Clone()
+			err := NewCavageSigner().SignRequestWithHMAC(
+				req,
+				signingStringHMACSigningKey("request-unsignable-length-key"),
+				CavageSignaturePlacementSignature,
+				signingStringOptions([]string{"content-length"}),
+			)
+			if !errors.Is(err, ErrInvalidHTTPMessage) {
+				t.Fatalf("SignRequestWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
+			}
+			assertOutgoingHeaderUnchanged(t, req.Header, before)
+		})
+
+		t.Run("response with "+tt.name, func(t *testing.T) {
+			res := outgoingTestResponse()
+			res.Body = tt.body
+			res.ContentLength = tt.contentLength
+			res.TransferEncoding = tt.transferEncoding
+			before := res.Header.Clone()
+			err := NewCavageSigner().SignResponseWithHMAC(
+				res,
+				signingStringHMACSigningKey("response-unsignable-length-key"),
+				signingStringOptions([]string{"content-length"}),
+			)
+			if !errors.Is(err, ErrInvalidHTTPMessage) {
+				t.Fatalf("SignResponseWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
+			}
+			assertOutgoingHeaderUnchanged(t, res.Header, before)
+		})
+	}
+}
+
+func TestCavageSignerRejectsTransferEncodingAndTrailerAsSignedHeaders(t *testing.T) {
+	key := HMACSigningKey{
+		Metadata: TrustedKeyMetadata{KeyID: "framing-field-key", Algorithm: AlgorithmHMACSHA512},
+		Secret:   signingStringTestSecret,
+	}
+	tests := []struct {
+		name string
+		opts *CavageSigningOptions
+	}{
+		{name: "AdditionalHeaders transfer-encoding", opts: &CavageSigningOptions{AdditionalHeaders: []string{"transfer-encoding"}}},
+		{name: "AdditionalHeaders Trailer", opts: &CavageSigningOptions{AdditionalHeaders: []string{"Trailer"}}},
+		{name: "ExactHeaders Transfer-Encoding", opts: signingStringOptions([]string{"Transfer-Encoding"})},
+		{name: "ExactHeaders trailer", opts: signingStringOptions([]string{"trailer"})},
+	}
+	for _, tt := range tests {
+		t.Run("request with "+tt.name, func(t *testing.T) {
+			req := outgoingTestRequest("POST")
+			req.Body = io.NopCloser(strings.NewReader("abc"))
+			req.TransferEncoding = []string{"chunked"}
+			req.Trailer = http.Header{"X-Trace": nil}
+			before := req.Header.Clone()
+			err := NewCavageSigner().SignRequestWithHMAC(
+				req,
+				key,
+				CavageSignaturePlacementSignature,
+				tt.opts,
+			)
+			if !errors.Is(err, ErrInvalidSigningOptions) {
+				t.Fatalf("SignRequestWithHMAC() error = %v, want ErrInvalidSigningOptions", err)
+			}
+			assertOutgoingHeaderUnchanged(t, req.Header, before)
+		})
+
+		t.Run("response with "+tt.name, func(t *testing.T) {
+			res := outgoingTestResponse()
+			res.Body = io.NopCloser(strings.NewReader("abc"))
+			res.TransferEncoding = []string{"chunked"}
+			res.Trailer = http.Header{"X-Trace": nil}
+			before := res.Header.Clone()
+			err := NewCavageSigner().SignResponseWithHMAC(
+				res,
+				key,
+				tt.opts,
+			)
+			if !errors.Is(err, ErrInvalidSigningOptions) {
+				t.Fatalf("SignResponseWithHMAC() error = %v, want ErrInvalidSigningOptions", err)
+			}
+			assertOutgoingHeaderUnchanged(t, res.Header, before)
+		})
+	}
+}
+
+func TestCavageRequestSignerChecksContentLengthOnlyWhenSigned(t *testing.T) {
 	body := &outgoingCountingBody{reader: strings.NewReader("abc")}
-	res := outgoingTestResponse()
-	res.Body = body
-	res.ContentLength = 0
-	beforeHeader := res.Header.Clone()
-
-	err := NewCavageSigner().SignResponseWithHMAC(
-		res,
-		signingStringHMACSigningKey("response-indeterminate-length-key"),
-		signingStringOptions([]string{"content-length"}),
-	)
-	if !errors.Is(err, ErrInvalidHTTPMessage) || !strings.Contains(err.Error(), "Body") {
-		t.Fatalf("SignResponseWithHMAC() error = %v, want an ErrInvalidHTTPMessage explaining Body uncertainty", err)
+	req := outgoingTestRequest("GET")
+	req.Body = body
+	req.ContentLength = 0
+	if err := NewCavageSigner().SignRequestWithHMAC(
+		req,
+		signingStringHMACSigningKey("unsigned-content-length-key"),
+		CavageSignaturePlacementSignature,
+		signingStringOptions([]string{"host"}),
+	); err != nil {
+		t.Fatalf("SignRequestWithHMAC() rejected an unsigned content-length: %v", err)
 	}
-	if body.reads != 0 || body.closes != 0 || res.Body != body {
-		t.Fatalf("failed signing changed or used Body: body=%p reads=%d closes=%d", res.Body, body.reads, body.closes)
+	assertCavageHMACSignature(t, req.Header.Get(HeaderSignature), "host: example.test")
+	if body.reads != 0 || body.closes != 0 {
+		t.Fatalf("signing used Body: reads=%d closes=%d", body.reads, body.closes)
 	}
-	if !reflect.DeepEqual(res.Header, beforeHeader) {
-		t.Fatalf("Header changed after failed signing\ngot:  %#v\nwant: %#v", res.Header, beforeHeader)
-	}
-
-	emptyWire := outgoingTestResponse()
-	emptyWire.Body = http.NoBody
-	emptyWire.ContentLength = 0
-	assertOutgoingWireField(t, writeOutgoingResponse(t, emptyWire), "Content-Length", []string{"0"})
-	nonEmptyWire := outgoingTestResponse()
-	nonEmptyWire.Body = io.NopCloser(strings.NewReader("abc"))
-	nonEmptyWire.ContentLength = 0
-	assertOutgoingWireField(t, writeOutgoingResponse(t, nonEmptyWire), "Content-Length", nil)
 }
 
 func TestCavageSignerPreservesNilHeaderOnOutgoingFieldError(t *testing.T) {
@@ -970,8 +532,8 @@ func TestCavageSignerPreservesNilHeaderOnOutgoingFieldError(t *testing.T) {
 			CavageSignaturePlacementSignature,
 			signingStringOptions([]string{"content-length"}),
 		)
-		if !errors.Is(err, ErrSignedHeaderMissing) {
-			t.Fatalf("SignRequestWithHMAC() error = %v, want ErrSignedHeaderMissing", err)
+		if !errors.Is(err, ErrInvalidHTTPMessage) {
+			t.Fatalf("SignRequestWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
 		}
 		if req.Header != nil {
 			t.Fatalf("Request.Header = %#v, want nil", req.Header)
@@ -1097,6 +659,13 @@ func writeOutgoingResponse(t *testing.T, res *http.Response) string {
 		t.Fatalf("Response.Write() failed: %v", err)
 	}
 	return wire.String()
+}
+
+func assertOutgoingHeaderUnchanged(t *testing.T, got, want http.Header) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Header changed after failed signing\ngot:  %#v\nwant: %#v", got, want)
+	}
 }
 
 func assertOutgoingWireField(t *testing.T, wire, name string, want []string) {

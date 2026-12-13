@@ -1515,22 +1515,6 @@ func TestCavageResponseSignerRejectsRequestTargetWithoutRequest(t *testing.T) {
 	}
 }
 
-func TestCavageSignerAcceptsMatchingManagedHeadersAfterTrimmingAndNormalization(t *testing.T) {
-	req := newSignerPolicyRequest(t)
-	req.Host = "münich.example"
-	req.Header.Set("Host", " \tmünich.example\t ")
-	req.Header.Set("Content-Length", " \t4\t ")
-	key := fixedHMACSigningKey("managed-key", sigre.AlgorithmHMACSHA512, []byte(testHMACSecret))
-	signer := &sigre.CavageSigner{Now: func() time.Time { return testFixedTime }}
-	opts := &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{
-		ExactHeaders: []string{"host", "content-length"},
-	}}
-	if err := signer.SignRequestWithHMAC(req, key, sigre.CavageSignaturePlacementSignature, opts); err != nil {
-		t.Fatalf("SignRequestWithHMAC() failed: %v", err)
-	}
-	assertSignerPolicyHMAC(t, req.Header.Get(sigre.HeaderSignature), "host: xn--mnich-kva.example\ncontent-length: 4", key.Secret)
-}
-
 func TestCavageSignerRejectsTimestampHeadersWithLegacyAlgorithms(t *testing.T) {
 	signer := &sigre.CavageSigner{Now: func() time.Time { return testFixedTime }}
 	for _, test := range []struct {

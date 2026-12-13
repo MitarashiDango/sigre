@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -94,9 +93,8 @@ func NewCavageVerifier(opts *CavageVerificationOptions) (*CavageVerifier, error)
 // cryptographic signature.
 //
 // Signed fields are read as net/http stores a received request: host from
-// req.Host, transfer-encoding from req.TransferEncoding, trailer from the keys
-// of req.Trailer when net/http has moved the declaration there, and every other
-// field, including content-length, from Header using canonical map keys.
+// req.Host, and every other field, including content-length, from Header using
+// canonical map keys.
 //
 // (request-target) uses the lower-case req.Method and req.RequestURI. A target
 // that starts with "/" or equals "*" is used as received. An absolute-form target
@@ -107,9 +105,6 @@ func NewCavageVerifier(opts *CavageVerificationOptions) (*CavageVerifier, error)
 // path, such as the authority form or an opaque URL, causes [ErrInvalidHTTPMessage].
 // To verify a request built with [http.NewRequest] instead of received by a
 // server, set RequestURI to req.URL.RequestURI() first.
-//
-// If trailer is signed, call ParseRequest before Body reaches EOF because
-// net/http then merges received fields and the declaration cannot be recovered.
 func (v *CavageVerifier) ParseRequest(req *http.Request) (*CavageSignature, error) {
 	if err := v.validateConstructed(); err != nil {
 		return nil, wrapError(err)
@@ -131,9 +126,7 @@ func (v *CavageVerifier) ParseRequest(req *http.Request) (*CavageSignature, erro
 		resolveRequestTarget: func() (string, error) {
 			return receivedCavageRequestTarget(req)
 		},
-		header:           req.Header,
-		transferEncoding: req.TransferEncoding,
-		trailer:          req.Trailer,
+		header: req.Header,
 	}
 	signature, err := v.parse(candidate, snapshot)
 	return signature, wrapError(err)
@@ -143,15 +136,10 @@ func (v *CavageVerifier) ParseRequest(req *http.Request) (*CavageSignature, erro
 // snapshot. Authorization and Signature-Input are ignored, the response is not
 // modified, and Body is not read. Missing and conflicting signatures and the
 // verifier policies are handled as described for [CavageVerifier.ParseRequest].
-// Signed fields, including host, are read from Header, except transfer-encoding
-// and trailer, which are read from res.TransferEncoding and res.Trailer as
-// described for [CavageVerifier.ParseRequest]. (request-target) is resolved from
-// res.Request by the rules described for [CavageSigner.SignResponse].
+// Signed fields, including host, are read from Header. (request-target) is
+// resolved from res.Request by the rules described for [CavageSigner.SignResponse].
 // If res.Request is nil and (request-target) is signed, ParseResponse fails with
 // [ErrInvalidHTTPMessage].
-//
-// If trailer is signed, call ParseResponse before Body reaches EOF because
-// net/http then merges received fields and the declaration cannot be recovered.
 func (v *CavageVerifier) ParseResponse(res *http.Response) (*CavageSignature, error) {
 	if err := v.validateConstructed(); err != nil {
 		return nil, wrapError(err)
@@ -166,11 +154,7 @@ func (v *CavageVerifier) ParseResponse(res *http.Response) (*CavageSignature, er
 	if candidate.placement == 0 {
 		return nil, wrapError(ErrMissingSignature)
 	}
-	snapshot := cavageMessageSnapshot{
-		header:           res.Header,
-		transferEncoding: res.TransferEncoding,
-		trailer:          res.Trailer,
-	}
+	snapshot := cavageMessageSnapshot{header: res.Header}
 	if res.Request != nil {
 		snapshot.method = associatedRequestMethod(res.Request)
 		snapshot.resolveRequestTarget = func() (string, error) {
@@ -411,8 +395,6 @@ type cavageMessageSnapshot struct {
 	method               string
 	resolveRequestTarget func() (string, error)
 	header               http.Header
-	transferEncoding     []string
-	trailer              http.Header
 }
 
 func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavageMessageSnapshot) (*CavageSignature, error) {
@@ -642,12 +624,7 @@ func (v *CavageVerifier) hs2019Permits(id AlgorithmID) bool {
 }
 
 // net/http's HTTP/1 reader removes Host from a received request's Header and
-// uses Request.Host instead. It removes Transfer-Encoding from received
-// headers, records chunked encoding in TransferEncoding, and ignores
-// Transfer-Encoding in HTTP/1.0. It moves the Trailer declaration into the
-// Trailer keys only for chunked messages; otherwise Trailer stays in Header.
-// Its HTTP/2 support moves the declaration into the Trailer keys without
-// chunked encoding.
+// uses Request.Host instead.
 func snapshotCavageSignedFields(message cavageMessageSnapshot, signedHeaders []string) (http.Header, error) {
 	owned := make(http.Header)
 	for _, name := range signedHeaders {
@@ -662,20 +639,6 @@ func snapshotCavageSignedFields(message cavageMessageSnapshot, signedHeaders []s
 				owned["Host"] = []string{message.host}
 				continue
 			}
-		case "transfer-encoding":
-			if len(message.transferEncoding) == 0 {
-				return nil, fmt.Errorf("%w: transfer-encoding", ErrSignedHeaderMissing)
-			}
-			owned["Transfer-Encoding"] = append([]string(nil), message.transferEncoding...)
-			continue
-		case "trailer":
-			if len(message.trailer) > 0 {
-				if cavageTrailerValuesReceived(message.trailer) {
-					return nil, fmt.Errorf("%w: trailer", ErrSignedHeaderMissing)
-				}
-				owned["Trailer"] = []string{cavageTrailerDeclaration(message.trailer)}
-				continue
-			}
 		}
 
 		canonicalName := http.CanonicalHeaderKey(name)
@@ -686,29 +649,6 @@ func snapshotCavageSignedFields(message cavageMessageSnapshot, signedHeaders []s
 		owned[canonicalName] = append([]string(nil), values...)
 	}
 	return owned, nil
-}
-
-// After Body reaches EOF, net/http merges the received trailer fields into
-// Trailer, so its keys no longer show only the declaration.
-func cavageTrailerValuesReceived(trailer http.Header) bool {
-	for _, values := range trailer {
-		if values != nil {
-			return true
-		}
-	}
-	return false
-}
-
-// The map keys do not keep the original order. Request.Write and Response.Write
-// send the declaration as sorted canonical keys joined by ",", so that form is
-// reconstructed here.
-func cavageTrailerDeclaration(trailer http.Header) string {
-	keys := make([]string, 0, len(trailer))
-	for key := range trailer {
-		keys = append(keys, http.CanonicalHeaderKey(key))
-	}
-	slices.Sort(keys)
-	return strings.Join(keys, ",")
 }
 
 func (v *CavageVerifier) currentTime() time.Time {

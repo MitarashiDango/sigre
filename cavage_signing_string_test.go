@@ -125,9 +125,6 @@ func TestOutgoingCavageRequestTargetMatchesHTTPWireForm(t *testing.T) {
 			if gotTarget != tt.want {
 				t.Fatalf("outgoingCavageRequestTarget() = %q, want %q", gotTarget, tt.want)
 			}
-			if gotTarget != tt.url.RequestURI() {
-				t.Fatalf("outgoingCavageRequestTarget() = %q, net/url URL.RequestURI() = %q", gotTarget, tt.url.RequestURI())
-			}
 
 			signer := NewCavageSigner()
 			err = signer.SignRequestWithHMAC(
@@ -2270,37 +2267,6 @@ func TestCavageVerifierRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 			})
 		}
 	}
-}
-
-func FuzzOutgoingRequestTarget(f *testing.F) {
-	f.Add(http.MethodGet, "/a/b", "/a%2Fb", "x=%2F", false)
-	f.Add(http.MethodGet, "", "", "", false)
-	f.Add(http.MethodHead, "/empty", "", "", true)
-	f.Add(http.MethodGet, "/search", "invalid%zz", "b=2&a=1&a=0", false)
-	f.Add(http.MethodOptions, "*", "", "", false)
-	f.Add(http.MethodConnect, "", "", "", false)
-
-	f.Fuzz(func(t *testing.T, method, path, rawPath, rawQuery string, forceQuery bool) {
-		u := &url.URL{
-			Path:       path,
-			RawPath:    rawPath,
-			RawQuery:   rawQuery,
-			ForceQuery: forceQuery,
-		}
-		got, err := outgoingCavageRequestTarget(&http.Request{Method: method, URL: u})
-		if method == http.MethodConnect {
-			if !errors.Is(err, ErrInvalidHTTPMessage) || got != "" {
-				t.Fatalf("outgoingCavageRequestTarget() = %q, %v; want empty target and ErrInvalidHTTPMessage for CONNECT", got, err)
-			}
-			return
-		}
-		if err != nil {
-			t.Fatalf("outgoingCavageRequestTarget() failed: %v", err)
-		}
-		if want := u.RequestURI(); got != want {
-			t.Fatalf("outgoingCavageRequestTarget() = %q, net/url URL.RequestURI() = %q", got, want)
-		}
-	})
 }
 
 func signingStringTestHeaders() http.Header {

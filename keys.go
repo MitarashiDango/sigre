@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rsa"
 	"fmt"
-	"math"
 )
 
 // TrustedKeyMetadata binds an opaque wire keyId to one trusted algorithm.
@@ -32,8 +31,11 @@ type VerificationKey struct {
 	// PublicKey is a *[rsa.PublicKey], *[ecdsa.PublicKey], or [ed25519.PublicKey]
 	// matching Metadata.Algorithm; *[ed25519.PublicKey] is also accepted. A nil
 	// key or a zero-length Ed25519 key causes [ErrMissingPublicKey], a key of
-	// another kind causes [ErrAlgorithmMismatch], and a malformed key or an ECDSA
-	// key on a curve that crypto/ecdsa does not support causes [ErrUnsupportedKeyFormat].
+	// another kind causes [ErrAlgorithmMismatch], and a malformed ECDSA key, an
+	// ECDSA key on a curve that crypto/ecdsa does not support, or an Ed25519 key
+	// of the wrong length causes [ErrUnsupportedKeyFormat]. An RSA key is not
+	// otherwise checked before verification, and a key that crypto/rsa rejects
+	// causes [ErrVerification].
 	PublicKey crypto.PublicKey
 }
 
@@ -162,18 +164,14 @@ func isMissingPublicKey(key crypto.PublicKey) bool {
 func validateVerificationPublicKey(key crypto.PublicKey, expected algorithmKeyKind) error {
 	switch expected {
 	case algorithmKeyRSA:
-		publicKey, ok := key.(*rsa.PublicKey)
-		if !ok {
+		if _, ok := key.(*rsa.PublicKey); !ok {
 			return fmt.Errorf("%w: AlgorithmID requires RSA, public key is %T", ErrAlgorithmMismatch, key)
 		}
-		// Check the structural errors that crypto/rsa reports during verification,
-		// so a malformed key is reported as ErrUnsupportedKeyFormat instead of
-		// ErrVerification. Also reject a negative N, which crypto/rsa would accept as
-		// its absolute value. Do not check the key size:
-		// GODEBUG=rsa1024min=0 must keep working.
-		if publicKey.N == nil || publicKey.N.Sign() <= 0 || publicKey.N.Bit(0) == 0 || publicKey.E < 2 || publicKey.E&1 == 0 || publicKey.E > math.MaxInt32 {
-			return fmt.Errorf("%w: invalid RSA public key", ErrUnsupportedKeyFormat)
-		}
+		// Unlike ECDSA and Ed25519 keys, RSA keys are not checked further:
+		// crypto/rsa reports the keys it cannot use, including too-short ones, as
+		// an error during verification. Repeating its rules here would not follow
+		// changes to them, including GODEBUG=rsa1024min=0 lowering the minimum key
+		// size.
 	case algorithmKeyECDSA:
 		publicKey, ok := key.(*ecdsa.PublicKey)
 		if !ok {

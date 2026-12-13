@@ -16,14 +16,7 @@ func cavageRequestTargetFromURL(u *url.URL) (string, error) {
 	if u.Opaque != "" {
 		return "", fmt.Errorf("%w: %s is included, but request-target is missing because an opaque URL does not define :path", ErrInvalidHTTPMessage, CavageRequestTarget)
 	}
-	path := u.EscapedPath()
-	if path == "" {
-		path = "/"
-	}
-	if u.ForceQuery || u.RawQuery != "" {
-		return path + "?" + u.RawQuery, nil
-	}
-	return path, nil
+	return u.RequestURI(), nil
 }
 
 func invalidCavageCONNECTRequestTarget() error {

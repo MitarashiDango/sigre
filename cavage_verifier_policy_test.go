@@ -823,7 +823,6 @@ func TestCavageVerifierReportsVerificationErrorsInPriorityOrder(t *testing.T) {
 		t.Fatalf("restricted ParseRequest() failed: %v", err)
 	}
 	assertPackageError(t, restrictedVerifier.Verify(restrictedSignature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, &ecdsaPrivateKey.PublicKey)), sigre.ErrAlgorithmMismatch)
-	assertPackageError(t, restrictedVerifier.Verify(restrictedSignature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, &rsa.PublicKey{})), sigre.ErrUnsupportedKeyFormat)
 	assertPackageError(t, restrictedVerifier.Verify(restrictedSignature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, rsaPublicKey)), sigre.ErrInvalidSignatureAlgorithm)
 
 	customParams := *elliptic.P256().Params()
@@ -1087,7 +1086,7 @@ func FuzzCavageVerifierParseRequest(f *testing.F) {
 	})
 }
 
-func TestCavageVerifierRejectsInvalidRSAFormat(t *testing.T) {
+func TestCavageVerifierReturnsVerificationErrorForRSAPublicKeyRejectedByCryptoRSA(t *testing.T) {
 	params := verifierPolicyParameters("hs2019", "x-test", "")
 	verifier, signature, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
 	if err != nil {
@@ -1103,7 +1102,7 @@ func TestCavageVerifierRejectsInvalidRSAFormat(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := verifier.Verify(signature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, test.key))
-			assertPackageError(t, err, sigre.ErrUnsupportedKeyFormat)
+			assertPackageError(t, err, sigre.ErrVerification)
 		})
 	}
 }

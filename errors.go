@@ -44,7 +44,8 @@ var (
 	// chosen pseudo-headers, or RequireAlgorithm is set and the algorithm parameter
 	// is omitted.
 	ErrInvalidSignatureAlgorithm = errors.New("invalid signature algorithm")
-	// ErrUnsupportedKeyFormat is returned when a recognized key has an invalid format or length.
+	// ErrUnsupportedKeyFormat is returned when a key of the expected kind is
+	// malformed or unsupported as described for [SigningKey] and [VerificationKey].
 	ErrUnsupportedKeyFormat = errors.New("unsupported key format")
 	// ErrInvalidExpirationTime is returned when expires is malformed or outside
 	// the supported time range, or is missing while (expires) is signed.
@@ -52,7 +53,8 @@ var (
 	// ErrSignatureExpired is returned when a valid expires value is older than
 	// the permitted boundary.
 	ErrSignatureExpired = errors.New("signature expired")
-	// ErrVerification is returned when cryptographic signature verification fails.
+	// ErrVerification is returned when cryptographic signature verification
+	// fails, including when crypto/rsa rejects the RSA public key.
 	ErrVerification = errors.New("verification error")
 	// ErrMissingSharedSecret is returned when HMAC signing or verification is attempted without a secret.
 	ErrMissingSharedSecret = errors.New("missing shared secret for HMAC")

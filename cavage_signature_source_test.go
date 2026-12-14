@@ -68,6 +68,48 @@ func TestCavageRequestVerifierUsesConfiguredSignatureSource(t *testing.T) {
 			wantErr: sigre.ErrSignatureSourceConflict,
 		},
 		{
+			name:    "either rejects multiple Signature values",
+			source:  sigre.CavageRequestSignatureSourceSignatureOrAuthorization,
+			header:  http.Header{"Signature": {sourcePolicyCavageParameters, sourcePolicyCavageParameters}, "X-Test": {"value"}},
+			wantErr: sigre.ErrSignatureSourceConflict,
+		},
+		{
+			name:    "either rejects multiple Authorization candidates",
+			source:  sigre.CavageRequestSignatureSourceSignatureOrAuthorization,
+			header:  http.Header{"Authorization": {"Signature " + sourcePolicyCavageParameters, "Signature " + sourcePolicyCavageParameters}, "X-Test": {"value"}},
+			wantErr: sigre.ErrSignatureSourceConflict,
+		},
+		{
+			name:    "either without a candidate is rejected as missing",
+			source:  sigre.CavageRequestSignatureSourceSignatureOrAuthorization,
+			header:  http.Header{"Authorization": {"Bearer token"}, "X-Test": {"value"}},
+			wantErr: sigre.ErrMissingSignature,
+		},
+		{
+			name:    "Authorization treats a bare Signature scheme as a candidate with invalid parameters",
+			source:  sigre.CavageRequestSignatureSourceAuthorization,
+			header:  http.Header{"Authorization": {"Signature"}, "X-Test": {"value"}},
+			wantErr: sigre.ErrInvalidSignatureParameters,
+		},
+		{
+			name:    "either counts a bare Signature scheme toward source conflicts",
+			source:  sigre.CavageRequestSignatureSourceSignatureOrAuthorization,
+			header:  http.Header{"Signature": {sourcePolicyCavageParameters}, "Authorization": {"Signature"}, "X-Test": {"value"}},
+			wantErr: sigre.ErrSignatureSourceConflict,
+		},
+		{
+			name:    "Authorization requires a space after the Signature scheme",
+			source:  sigre.CavageRequestSignatureSourceAuthorization,
+			header:  http.Header{"Authorization": {"Signature\t" + sourcePolicyCavageParameters}, "X-Test": {"value"}},
+			wantErr: sigre.ErrMissingSignature,
+		},
+		{
+			name:    "Authorization ignores a longer scheme that starts with Signature",
+			source:  sigre.CavageRequestSignatureSourceAuthorization,
+			header:  http.Header{"Authorization": {"Signatures " + sourcePolicyCavageParameters}, "X-Test": {"value"}},
+			wantErr: sigre.ErrMissingSignature,
+		},
+		{
 			name:    "selected Signature rejects multiple values",
 			header:  http.Header{"Signature": {sourcePolicyCavageParameters, sourcePolicyCavageParameters}, "X-Test": {"value"}},
 			wantErr: sigre.ErrSignatureSourceConflict,

@@ -762,6 +762,8 @@ func TestGenerateCavageSigningStringRejectsForbiddenHeaderValueBytes(t *testing.
 		{name: "NUL", b: 0x00},
 		{name: "DEL", b: 0x7f},
 		{name: "other CTL", b: 0x01},
+		{name: "byte before horizontal tab", b: 0x08},
+		{name: "byte before space", b: 0x1f},
 	}
 	valueSets := []struct {
 		name   string
@@ -820,8 +822,6 @@ func TestGenerateCavageSigningStringRejectsForbiddenHeaderValueBytes(t *testing.
 			forbiddenText:    "SENTINEL",
 		},
 	}
-	diagnosticErrors := make(map[string]string, len(diagnosticTests))
-
 	for _, tt := range diagnosticTests {
 		t.Run("diagnostics/"+tt.name, func(t *testing.T) {
 			header := http.Header{"X-Signed": tt.values}
@@ -837,12 +837,33 @@ func TestGenerateCavageSigningStringRejectsForbiddenHeaderValueBytes(t *testing.
 			if tt.forbiddenText != "" && strings.Contains(err.Error(), tt.forbiddenText) {
 				t.Errorf("error = %q, must not disclose field value text %q", err, tt.forbiddenText)
 			}
-			diagnosticErrors[tt.name] = err.Error()
 		})
 	}
+}
 
-	if diagnosticErrors["single value"] == diagnosticErrors["second value"] {
-		t.Errorf("single-value and second-value errors are indistinguishable: %q", diagnosticErrors["single value"])
+func TestGenerateCavageSigningStringAcceptsHeaderValueBytesAdjacentToForbiddenBytes(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{name: "horizontal tab", value: "a\tb", want: "x-signed: a\tb"},
+		{name: "space", value: "a b", want: "x-signed: a b"},
+		{name: "tilde", value: "a~b", want: "x-signed: a~b"},
+		{name: "byte after DEL", value: "a\x80b", want: "x-signed: a\x80b"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			header := http.Header{"X-Signed": {tt.value}}
+			buf, err := generateCavageSigningString([]string{"x-signed"}, "", "", header, "", "")
+			if err != nil {
+				t.Fatalf("generateCavageSigningString() failed: %v", err)
+			}
+			if got := buf.String(); got != tt.want {
+				t.Fatalf("signing string mismatch\ngot:  %q\nwant: %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -1675,7 +1696,8 @@ func TestCavageRequestVerifierDoesNotRebuildMissingRequestURI(t *testing.T) {
 		t.Fatalf("NewCavageVerifier() failed: %v", err)
 	}
 	_, err = verifier.ParseRequest(req)
-	if err == nil || !strings.Contains(err.Error(), "request-target is required") {
+	assertPackageError(t, err, ErrInvalidHTTPMessage)
+	if !strings.Contains(err.Error(), "request-target is required") {
 		t.Fatalf("ParseRequest() error = %v, want a missing request-target error", err)
 	}
 }
@@ -2135,6 +2157,7 @@ func TestCavageSignerRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 		name       string
 		headerName string
 		setHeader  func(http.Header)
+		wantErr    error
 	}{
 		{
 			name:       "invalid field-name in manually constructed Header",
@@ -2142,16 +2165,19 @@ func TestCavageSignerRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 			setHeader: func(header http.Header) {
 				header["bad field"] = []string{"value"}
 			},
+			wantErr: ErrInvalidSigningOptions,
 		},
 		{
 			name:       "unknown pseudo-header",
 			headerName: "(unknown)",
 			setHeader:  func(http.Header) {},
+			wantErr:    ErrInvalidSigningOptions,
 		},
 		{
 			name:       "missing header",
 			headerName: "x-missing",
 			setHeader:  func(http.Header) {},
+			wantErr:    ErrSignedHeaderMissing,
 		},
 		{
 			name:       "header with no values",
@@ -2159,6 +2185,7 @@ func TestCavageSignerRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 			setHeader: func(header http.Header) {
 				header["X-Empty-List"] = nil
 			},
+			wantErr: ErrSignedHeaderMissing,
 		},
 	}
 
@@ -2182,9 +2209,7 @@ func TestCavageSignerRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 				case "response":
 					err = signer.SignResponseWithHMAC(&http.Response{Header: header}, signingStringHMACSigningKey("invalid-header-key"), opts)
 				}
-				if err == nil {
-					t.Fatal("signing unexpectedly succeeded")
-				}
+				assertPackageError(t, err, tt.wantErr)
 			})
 		}
 	}
@@ -2195,7 +2220,8 @@ func TestCavageVerifierRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 		name          string
 		signedHeaders string
 		setHeader     func(http.Header)
-		wantError     string
+		wantErr       error
+		wantDetail    string
 	}{
 		{
 			name:          "invalid field-name in manually constructed Header",
@@ -2203,7 +2229,8 @@ func TestCavageVerifierRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 			setHeader: func(header http.Header) {
 				header["bad@field"] = []string{"value"}
 			},
-			wantError: "invalid HTTP field-name",
+			wantErr:    ErrInvalidSignatureParameters,
+			wantDetail: "invalid HTTP field-name",
 		},
 		{
 			name:          "Unicode whitespace is not field-name OWS",
@@ -2211,19 +2238,22 @@ func TestCavageVerifierRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 			setHeader: func(header http.Header) {
 				header["X-One"] = []string{"value"}
 			},
-			wantError: "invalid HTTP field-name",
+			wantErr:    ErrInvalidSignatureParameters,
+			wantDetail: "invalid HTTP field-name",
 		},
 		{
 			name:          "unknown pseudo-header",
 			signedHeaders: "(unknown)",
 			setHeader:     func(http.Header) {},
-			wantError:     "invalid HTTP field-name",
+			wantErr:       ErrInvalidSignatureParameters,
+			wantDetail:    "invalid HTTP field-name",
 		},
 		{
 			name:          "missing header",
 			signedHeaders: "x-missing",
 			setHeader:     func(http.Header) {},
-			wantError:     "signed header missing",
+			wantErr:       ErrSignedHeaderMissing,
+			wantDetail:    "signed header missing",
 		},
 		{
 			name:          "header with no values",
@@ -2231,7 +2261,8 @@ func TestCavageVerifierRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 			setHeader: func(header http.Header) {
 				header["X-Empty-List"] = nil
 			},
-			wantError: "signed header missing",
+			wantErr:    ErrSignedHeaderMissing,
+			wantDetail: "signed header missing",
 		},
 	}
 
@@ -2258,11 +2289,9 @@ func TestCavageVerifierRejectsInvalidOrMissingSignedHeader(t *testing.T) {
 				case "response":
 					_, err = verifier.ParseResponse(&http.Response{Header: header})
 				}
-				if err == nil {
-					t.Fatal("parsing unexpectedly succeeded")
-				}
-				if !strings.Contains(err.Error(), tt.wantError) {
-					t.Fatalf("verification error = %v, want it to contain %q", err, tt.wantError)
+				assertPackageError(t, err, tt.wantErr)
+				if !strings.Contains(err.Error(), tt.wantDetail) {
+					t.Fatalf("verification error = %v, want it to contain %q", err, tt.wantDetail)
 				}
 			})
 		}

@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCavageSignerRequiresCanonicalMapKeysOnlyForSignedFields(t *testing.T) {
@@ -19,6 +20,7 @@ func TestCavageSignerRequiresCanonicalMapKeysOnlyForSignedFields(t *testing.T) {
 		Metadata: TrustedKeyMetadata{KeyID: "outgoing-map-key", Algorithm: AlgorithmHMACSHA512},
 		Secret:   signingStringTestSecret,
 	}
+	fixedTime := time.Unix(1700000000, 0)
 	tests := []struct {
 		name          string
 		response      bool
@@ -73,7 +75,7 @@ func TestCavageSignerRequiresCanonicalMapKeysOnlyForSignedFields(t *testing.T) {
 			header := tt.header.Clone()
 			before := header.Clone()
 			opts := &CavageSigningOptions{AdditionalHeaders: tt.signedHeaders}
-			signer := NewCavageSigner()
+			signer := &CavageSigner{Now: func() time.Time { return fixedTime }}
 			req := outgoingTestRequest(http.MethodGet)
 			var err error
 			if tt.response {
@@ -105,7 +107,7 @@ func TestCavageSignerRequiresCanonicalMapKeysOnlyForSignedFields(t *testing.T) {
 				t.Fatalf("http.ReadRequest() failed: %v", err)
 			}
 			defer received.Body.Close()
-			verifier, err := NewCavageVerifier(nil)
+			verifier, err := NewCavageVerifier(&CavageVerificationOptions{Now: func() time.Time { return fixedTime }})
 			if err != nil {
 				t.Fatalf("NewCavageVerifier() failed: %v", err)
 			}

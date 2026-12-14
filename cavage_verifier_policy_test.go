@@ -305,6 +305,18 @@ func TestCavageSignatureReturnsParsedParameterValues(t *testing.T) {
 	if _, ok := omittedSignature.AlgorithmLabel(); ok || omittedSignature.HeadersExplicit() || !slices.Equal(omittedSignature.SignedHeaders(), []string{sigre.CavageCreated}) {
 		t.Fatalf("omitted accessor state is incorrect")
 	}
+	if _, ok := omittedSignature.Expires(); ok {
+		t.Fatal("Expires() ok = true for a signature without expires")
+	}
+
+	withoutCreated := rawVerifierPolicyRequest(verifierPolicyParameters("hs2019", "x-test", ",expires=101"))
+	_, withoutCreatedSignature, err := parseVerifierPolicyRequest(withoutCreated, &sigre.CavageVerificationOptions{Now: func() time.Time { return time.Unix(100, 0) }})
+	if err != nil {
+		t.Fatalf("signature without created failed: %v", err)
+	}
+	if _, ok := withoutCreatedSignature.Created(); ok {
+		t.Fatal("Created() ok = true for a signature without created")
+	}
 }
 
 func TestCavageVerifierParseRequestEnforcesHeaderRequirements(t *testing.T) {

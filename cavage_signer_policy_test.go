@@ -380,6 +380,20 @@ func TestCavageSignerRejectsInvalidKeys(t *testing.T) {
 			},
 		},
 		{
+			name:    "private key kind mismatch for ECDSA AlgorithmID",
+			wantErr: sigre.ErrAlgorithmMismatch,
+			run: func(req *http.Request) error {
+				return sigre.NewCavageSigner().SignRequest(req, fixedSigningKey("key", sigre.AlgorithmECDSAASN1SHA512, rsaPrivateKey), sigre.CavageSignaturePlacementSignature, nil)
+			},
+		},
+		{
+			name:    "private key kind mismatch for Ed25519 AlgorithmID",
+			wantErr: sigre.ErrAlgorithmMismatch,
+			run: func(req *http.Request) error {
+				return sigre.NewCavageSigner().SignRequest(req, fixedSigningKey("key", sigre.AlgorithmEd25519, rsaPrivateKey), sigre.CavageSignaturePlacementSignature, nil)
+			},
+		},
+		{
 			name:    "HMAC AlgorithmID in SigningKey",
 			wantErr: sigre.ErrAlgorithmMismatch,
 			run: func(req *http.Request) error {
@@ -418,6 +432,7 @@ func TestCavageSignerRejectsInvalidKeys(t *testing.T) {
 	var nilEd25519PrivateKey ed25519.PrivateKey
 	emptyEd25519PrivateKey := ed25519.PrivateKey{}
 	invalidEd25519PrivateKey := make(ed25519.PrivateKey, ed25519.PrivateKeySize-1)
+	overlongEd25519PrivateKey := make(ed25519.PrivateKey, ed25519.PrivateKeySize+1)
 	for _, tt := range []struct {
 		name       string
 		algorithm  sigre.AlgorithmID
@@ -428,6 +443,7 @@ func TestCavageSignerRejectsInvalidKeys(t *testing.T) {
 		{name: "pointer to nil Ed25519 private key", algorithm: sigre.AlgorithmEd25519, privateKey: &nilEd25519PrivateKey, wantErr: sigre.ErrMissingPrivateKey},
 		{name: "pointer to empty Ed25519 private key", algorithm: sigre.AlgorithmEd25519, privateKey: &emptyEd25519PrivateKey, wantErr: sigre.ErrMissingPrivateKey},
 		{name: "pointer to invalid length Ed25519 private key", algorithm: sigre.AlgorithmEd25519, privateKey: &invalidEd25519PrivateKey, wantErr: sigre.ErrUnsupportedKeyFormat},
+		{name: "pointer to overlong Ed25519 private key", algorithm: sigre.AlgorithmEd25519, privateKey: &overlongEd25519PrivateKey, wantErr: sigre.ErrUnsupportedKeyFormat},
 		{name: "nil Ed25519 private key pointer with HMAC AlgorithmID", algorithm: sigre.AlgorithmHMACSHA512, wantErr: sigre.ErrAlgorithmMismatch},
 	} {
 		key := fixedSigningKey("key", tt.algorithm, tt.privateKey)
@@ -548,6 +564,13 @@ func TestCavageSignerRejectsInvalidPlacement(t *testing.T) {
 				return sigre.NewCavageSigner().SignRequest(req, fixedSigningKey("key", sigre.AlgorithmRSAPKCS1v15SHA512, rsaPrivateKey), 99, nil)
 			},
 		},
+		{
+			name:    "placement after the last defined value",
+			wantErr: sigre.ErrInvalidSignaturePlacement,
+			run: func(req *http.Request) error {
+				return sigre.NewCavageSigner().SignRequest(req, fixedSigningKey("key", sigre.AlgorithmRSAPKCS1v15SHA512, rsaPrivateKey), sigre.CavageSignaturePlacementAuthorization+1, nil)
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -560,6 +583,33 @@ func TestCavageSignerRejectsInvalidPlacement(t *testing.T) {
 			if req.Header.Get(sigre.HeaderSignature) != "" || strings.HasPrefix(req.Header.Get(sigre.HeaderAuthorization), "Signature ") {
 				t.Fatal("signer wrote a signature after rejecting the key or placement")
 			}
+		})
+	}
+}
+
+func TestCavageSignerRejectsNilMessages(t *testing.T) {
+	signer := &sigre.CavageSigner{Now: func() time.Time { return testFixedTime }}
+	key := fixedSigningKey("nil-message-key", sigre.AlgorithmRSAPKCS1v15SHA512, fixedRSAPrivateKey(t))
+	hmacKey := fixedHMACSigningKey("nil-message-key", sigre.AlgorithmHMACSHA512, []byte(testHMACSecret))
+	for _, test := range []struct {
+		name string
+		sign func() error
+	}{
+		{name: "SignRequest", sign: func() error {
+			return signer.SignRequest(nil, key, sigre.CavageSignaturePlacementSignature, nil)
+		}},
+		{name: "SignResponse", sign: func() error {
+			return signer.SignResponse(nil, key, nil)
+		}},
+		{name: "SignRequestWithHMAC", sign: func() error {
+			return signer.SignRequestWithHMAC(nil, hmacKey, sigre.CavageSignaturePlacementSignature, nil)
+		}},
+		{name: "SignResponseWithHMAC", sign: func() error {
+			return signer.SignResponseWithHMAC(nil, hmacKey, nil)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assertPackageError(t, test.sign(), sigre.ErrInvalidHTTPMessage)
 		})
 	}
 }
@@ -620,8 +670,18 @@ func TestCavageSignerUsesConfiguredSignedHeaders(t *testing.T) {
 		if _, present := signerPolicyParameter(t, value, "headers"); present {
 			t.Fatalf("headers was not omitted: %s", value)
 		}
-		if _, present := signerPolicyParameter(t, value, "created"); !present {
-			t.Fatalf("created is missing: %s", value)
+		if created, _ := signerPolicyParameter(t, value, "created"); created != "1717842600" {
+			t.Fatalf("created = %q, want 1717842600", created)
+		}
+		const signingString = "(created): 1717842600"
+		if !ed25519.Verify(privateKey.Public().(ed25519.PublicKey), []byte(signingString), signerPolicySignatureBytes(t, value)) {
+			t.Fatalf("generated Ed25519 signature does not cover %q", signingString)
+		}
+
+		req.RequestURI = req.URL.RequestURI()
+		verifier, signature := parseSignerPolicyRequest(t, req, testFixedTime, nil)
+		if err := verifier.Verify(signature, fixedPublicVerificationKey("header-key", sigre.AlgorithmEd25519, privateKey.Public())); err != nil {
+			t.Fatalf("Verify() failed: %v", err)
 		}
 	})
 
@@ -651,6 +711,8 @@ func TestCavageSignerUsesConfiguredSignedHeaders(t *testing.T) {
 		{name: "duplicate default is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{sigre.CavageCreated}}},
 		{name: "duplicate AdditionalHeaders is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{"X-Extra", "x-extra"}}},
 		{name: "duplicate ExactHeaders is rejected", opts: &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{ExactHeaders: []string{"Date", "date"}}}},
+		{name: "empty name in AdditionalHeaders is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{""}}},
+		{name: "empty name in ExactHeaders is rejected", opts: &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{ExactHeaders: []string{""}}}},
 		{name: "non-ASCII field in AdditionalHeaders is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{"\u212A-foo"}}},
 		{name: "non-ASCII pseudo-header in AdditionalHeaders is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{"(exp\u0130res)"}, ExpiresAfter: time.Minute}},
 		{name: "non-ASCII field in ExactHeaders is rejected", opts: &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{ExactHeaders: []string{"\u212A-foo"}}}},
@@ -1094,6 +1156,10 @@ func TestCavageSignerUsesExplicitAlgorithmCompatibility(t *testing.T) {
 		if !errors.Is(err, sigre.ErrInvalidSigningOptions) {
 			t.Fatalf("HMAC error = %v, want ErrInvalidSigningOptions", err)
 		}
+		err = signer.SignRequest(newSignerPolicyRequest(t), fixedSigningKey("key", sigre.AlgorithmRSAPKCS1v15SHA512, rsaPrivateKey), sigre.CavageSignaturePlacementSignature, opts)
+		if !errors.Is(err, sigre.ErrInvalidSigningOptions) {
+			t.Fatalf("RSA SHA-512 error = %v, want ErrInvalidSigningOptions", err)
+		}
 	})
 }
 
@@ -1400,6 +1466,23 @@ func TestCavageSignerReturnsBothSentinelsForIncompatibleAlgorithmMode(t *testing
 				t.Fatalf("error = %v, want signing-options and signature-algorithm sentinels", err)
 			}
 		})
+	}
+}
+
+func TestCavageSignerRejectsUnknownAlgorithmField(t *testing.T) {
+	signer := &sigre.CavageSigner{Now: func() time.Time { return testFixedTime }}
+	key := fixedHMACSigningKey("unknown-mode-key", sigre.AlgorithmHMACSHA512, []byte(testHMACSecret))
+	opts := &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{
+		AlgorithmField: sigre.CavageAlgorithmFieldHS2019WithSHA256 + 1,
+	}}
+	req := newSignerPolicyRequest(t)
+	err := signer.SignRequestWithHMAC(req, key, sigre.CavageSignaturePlacementSignature, opts)
+	assertPackageError(t, err, sigre.ErrInvalidSigningOptions)
+	if errors.Is(err, sigre.ErrInvalidSignatureAlgorithm) {
+		t.Fatalf("error = %v, want no match for %v", err, sigre.ErrInvalidSignatureAlgorithm)
+	}
+	if req.Header.Get(sigre.HeaderSignature) != "" {
+		t.Fatal("signer wrote a signature after rejecting AlgorithmField")
 	}
 }
 

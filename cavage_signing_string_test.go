@@ -182,7 +182,7 @@ func TestCavageRequestSignerDefaultsEmptyMethodToGET(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parseCavageParams() failed: %v", err)
 			}
-			if params.Signature != wantSignature || params.Created != "100" || !reflect.DeepEqual(params.Headers, []string{CavageRequestTarget, CavageCreated}) {
+			if base64.StdEncoding.EncodeToString(params.Signature) != wantSignature || params.Created != "100" || !reflect.DeepEqual(params.Headers, []string{CavageRequestTarget, CavageCreated}) {
 				t.Fatalf("signature parameters = %+v, want the fixed HMAC over %q with default headers", params, wantSigningString)
 			}
 			headerBefore.Set(HeaderSignature, req.Header.Get(HeaderSignature))
@@ -1976,8 +1976,8 @@ func TestCavageSignerAndVerifierDefaultEmptyOutgoingMethodToGETForResponseReques
 				if err != nil {
 					t.Fatalf("parseCavageParams() failed: %v", err)
 				}
-				if params.Signature != wantSignature {
-					t.Fatalf("signature = %q, want the fixed HMAC over %q", params.Signature, wantSigningString)
+				if got := base64.StdEncoding.EncodeToString(params.Signature); got != wantSignature {
+					t.Fatalf("signature = %q, want the fixed HMAC over %q", got, wantSigningString)
 				}
 				if res.Request != req {
 					t.Fatal("SignResponseWithHMAC() replaced the associated request")

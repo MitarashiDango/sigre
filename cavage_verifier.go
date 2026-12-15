@@ -1,7 +1,6 @@
 package sigre
 
 import (
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"slices"
@@ -399,11 +398,6 @@ func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavag
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidSignatureParameters, err)
 	}
-	// parseCavageParams validates the encoding but keeps the text form.
-	decodedSignature, err := base64.StdEncoding.Strict().DecodeString(params.Signature)
-	if err != nil {
-		return nil, fmt.Errorf("%w: invalid signature Base64: %v", ErrInvalidSignatureParameters, err)
-	}
 
 	var created, expires time.Time
 	if params.CreatedPresent {
@@ -469,7 +463,7 @@ func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavag
 		expiresPresent:   params.ExpiresPresent,
 		signedHeaders:    headers,
 		headersExplicit:  params.HeadersPresent,
-		signature:        decodedSignature,
+		signature:        params.Signature,
 		signingString:    append([]byte(nil), buf.Bytes()...),
 	}, nil
 }

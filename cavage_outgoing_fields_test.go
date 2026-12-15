@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/ed25519"
-	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -591,11 +590,7 @@ func TestCavageSignerSignsOutgoingContentLengthWithAsymmetricKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseCavageParams() failed: %v", err)
 	}
-	signature, err := base64.StdEncoding.Strict().DecodeString(params.Signature)
-	if err != nil {
-		t.Fatalf("signature is not strict Base64: %v", err)
-	}
-	if !ed25519.Verify(privateKey.Public().(ed25519.PublicKey), []byte("content-length: 3"), signature) {
+	if !ed25519.Verify(privateKey.Public().(ed25519.PublicKey), []byte("content-length: 3"), params.Signature) {
 		t.Fatal("SignRequest() signature does not cover fixed signing string")
 	}
 }

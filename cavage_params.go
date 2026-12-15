@@ -8,7 +8,7 @@ import (
 
 type cavageParams struct {
 	KeyID            string
-	Signature        string
+	Signature        []byte
 	Algorithm        string
 	AlgorithmPresent bool
 	// Created and Expires hold parameter text. Time syntax is checked by
@@ -26,10 +26,9 @@ func serializeCavageParams(p *cavageParams) (string, error) {
 	if err := appendCavageQuotedString(&sb, "keyId", p.KeyID); err != nil {
 		return "", err
 	}
-	sb.WriteString(",")
-	if err := appendCavageQuotedString(&sb, "signature", p.Signature); err != nil {
-		return "", err
-	}
+	sb.WriteString(`,signature="`)
+	sb.WriteString(base64.StdEncoding.EncodeToString(p.Signature))
+	sb.WriteString(`"`)
 
 	if p.AlgorithmPresent || p.Algorithm != "" {
 		sb.WriteString(",")
@@ -118,6 +117,7 @@ func validateCavageQuotedStringValue(name, value string) error {
 // are in RFC 9110 Section 11.2.
 func parseCavageParams(input string) (*cavageParams, error) {
 	p := &cavageParams{}
+	signature := ""
 	seen := make(map[string]bool, 6)
 
 	for pos := 0; pos < len(input); {
@@ -153,7 +153,7 @@ func parseCavageParams(input string) (*cavageParams, error) {
 		case "keyid":
 			p.KeyID = value
 		case "signature":
-			p.Signature = value
+			signature = value
 		case "algorithm":
 			p.Algorithm = value
 			p.AlgorithmPresent = true
@@ -176,12 +176,14 @@ func parseCavageParams(input string) (*cavageParams, error) {
 	if p.KeyID == "" {
 		return nil, fmt.Errorf("missing required parameter: keyId")
 	}
-	if p.Signature == "" {
+	if signature == "" {
 		return nil, fmt.Errorf("missing required parameter: signature")
 	}
-	if _, err := base64.StdEncoding.Strict().DecodeString(p.Signature); err != nil {
+	decodedSignature, err := base64.StdEncoding.Strict().DecodeString(signature)
+	if err != nil {
 		return nil, fmt.Errorf("invalid 'signature' value: %w", err)
 	}
+	p.Signature = decodedSignature
 	if len(p.Headers) == 0 && p.HeadersPresent {
 		return nil, fmt.Errorf("'headers' parameter must specify a non-empty value")
 	}
@@ -217,10 +219,6 @@ func nextCavageAuthParam(input string, start int) (segment string, next int, err
 				return "", 0, fmt.Errorf("invalid quoted-pair at position %d", i+1)
 			}
 			i++
-		default:
-			if !isCavageQDTextByte(b) {
-				return "", 0, fmt.Errorf("invalid quoted-string byte at position %d", i+1)
-			}
 		}
 	}
 	if inQuotedString {
@@ -252,11 +250,7 @@ func parseCavageAuthParamName(segment string) (name string, valueStart int, well
 
 func parseCavageAuthParamValue(segment string, pos int) (value string, wellFormed bool) {
 	if segment[pos] == '"' {
-		var ok bool
-		value, pos, ok = parseCavageQuotedString(segment, pos)
-		if !ok {
-			return "", false
-		}
+		value, pos = unquoteCavageQuotedString(segment, pos)
 	} else {
 		valueStart := pos
 		for pos < len(segment) && isCavageTokenByte(segment[pos]) {
@@ -272,36 +266,30 @@ func parseCavageAuthParamValue(segment string, pos int) (value string, wellForme
 	return value, pos == len(segment)
 }
 
-func parseCavageQuotedString(input string, start int) (value string, next int, ok bool) {
+// The segment comes from nextCavageAuthParam, which has already checked that
+// the quoted-string is closed and that its quoted-pairs are complete.
+func unquoteCavageQuotedString(segment string, start int) (value string, next int) {
 	valueStart := start + 1
 	last := valueStart
 	var sb strings.Builder
-	for pos := valueStart; pos < len(input); pos++ {
-		switch input[pos] {
+	for pos := valueStart; ; pos++ {
+		switch segment[pos] {
 		case '"':
 			if sb.Len() == 0 {
-				return input[valueStart:pos], pos + 1, true
+				return segment[valueStart:pos], pos + 1
 			}
-			sb.WriteString(input[last:pos])
-			return sb.String(), pos + 1, true
+			sb.WriteString(segment[last:pos])
+			return sb.String(), pos + 1
 		case '\\':
-			if pos+1 >= len(input) || !isCavageQuotedPairByte(input[pos+1]) {
-				return "", 0, false
-			}
 			if sb.Len() == 0 {
-				sb.Grow(len(input) - valueStart)
+				sb.Grow(len(segment) - valueStart)
 			}
-			sb.WriteString(input[last:pos])
-			sb.WriteByte(input[pos+1])
+			sb.WriteString(segment[last:pos])
+			sb.WriteByte(segment[pos+1])
 			pos++
 			last = pos + 1
-		default:
-			if !isCavageQDTextByte(input[pos]) {
-				return "", 0, false
-			}
 		}
 	}
-	return "", 0, false
 }
 
 func knownCavageParamName(name string) (string, bool) {
@@ -348,11 +336,6 @@ func isCavageTokenByte(b byte) bool {
 		b >= 'A' && b <= 'Z' ||
 		b >= 'a' && b <= 'z' ||
 		strings.ContainsRune("!#$%&'*+-.^_`|~", rune(b))
-}
-
-func isCavageQDTextByte(b byte) bool {
-	return b == '\t' || b == ' ' || b == '!' ||
-		b >= '#' && b <= '[' || b >= ']' && b <= '~' || b >= 0x80
 }
 
 func isCavageQuotedPairByte(b byte) bool {

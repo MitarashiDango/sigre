@@ -29,7 +29,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 				Expires:          "1618952739",
 				ExpiresPresent:   true,
 				Headers:          []string{"(created)", "(expires)", "host", "date", "digest"},
-				Signature:        "c2ln",
+				Signature:        []byte("sig"),
 				HeadersPresent:   true,
 			},
 		},
@@ -45,7 +45,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 				Expires:          "1618952739",
 				ExpiresPresent:   true,
 				Headers:          []string{"Host", "Date"},
-				Signature:        "c2ln",
+				Signature:        []byte("sig"),
 				HeadersPresent:   true,
 			},
 		},
@@ -54,7 +54,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId="key\"quote\\slash",signature="c2ln"`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "key\"quote\\slash",
-				Signature: "c2ln",
+				Signature: []byte("sig"),
 			},
 		},
 		{
@@ -63,7 +63,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:          "key-4",
 				Headers:        []string{"date"},
-				Signature:      "c2ln",
+				Signature:      []byte("sig"),
 				HeadersPresent: true,
 			},
 		},
@@ -72,7 +72,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `unknown=token,extension="value,with,commas",keyId=key-5,signature=c2ln`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "key-5",
-				Signature: "c2ln",
+				Signature: []byte("sig"),
 			},
 		},
 		{
@@ -80,7 +80,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId="k",signature="AA==",algorithm=@`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "k",
-				Signature: "AA==",
+				Signature: []byte{0},
 			},
 		},
 		{
@@ -88,7 +88,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId,keyId="k",signature="AA=="`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "k",
-				Signature: "AA==",
+				Signature: []byte{0},
 			},
 		},
 		{
@@ -96,7 +96,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId="k",keyId,signature="AA=="`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "k",
-				Signature: "AA==",
+				Signature: []byte{0},
 			},
 		},
 		{
@@ -104,7 +104,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId="k",signature="AA==",algorithm=@,algorithm=hs2019`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:            "k",
-				Signature:        "AA==",
+				Signature:        []byte{0},
 				Algorithm:        "hs2019",
 				AlgorithmPresent: true,
 			},
@@ -114,7 +114,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId="k",signature="AA==",algorithm=hs2019,algorithm=@`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:            "k",
-				Signature:        "AA==",
+				Signature:        []byte{0},
 				Algorithm:        "hs2019",
 				AlgorithmPresent: true,
 			},
@@ -124,7 +124,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId=one,signature=c2ln,created=1,created=@`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:          "one",
-				Signature:      "c2ln",
+				Signature:      []byte("sig"),
 				Created:        "1",
 				CreatedPresent: true,
 			},
@@ -134,7 +134,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId="k",signature="AA==",algorithm=@,algorithm=@`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "k",
-				Signature: "AA==",
+				Signature: []byte{0},
 			},
 		},
 		{
@@ -142,7 +142,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId="k",signature="AA==",headers=@`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "k",
-				Signature: "AA==",
+				Signature: []byte{0},
 			},
 		},
 		{
@@ -150,7 +150,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `keyId="k",signature="AA==",bogus=@`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "k",
-				Signature: "AA==",
+				Signature: []byte{0},
 			},
 		},
 		{
@@ -158,7 +158,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `bad=@,missing-equals value,keyId=key-6,signature=c2ln`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:     "key-6",
-				Signature: "c2ln",
+				Signature: []byte("sig"),
 			},
 		},
 		{
@@ -166,7 +166,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `created=not-a-number,keyId=key-7,signature=c2ln`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:          "key-7",
-				Signature:      "c2ln",
+				Signature:      []byte("sig"),
 				Created:        "not-a-number",
 				CreatedPresent: true,
 			},
@@ -176,7 +176,7 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			input: `expires=not-a-number,keyId=key-8,signature=c2ln`,
 			expected: &sigre.ExportForTesting_cavageParams{
 				KeyID:          "key-8",
-				Signature:      "c2ln",
+				Signature:      []byte("sig"),
 				Expires:        "not-a-number",
 				ExpiresPresent: true,
 			},
@@ -209,6 +209,11 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 		{
 			name:          "invalid base64 is rejected",
 			input:         `keyId=key-1,signature="not@base64"`,
+			errorContains: "invalid 'signature' value",
+		},
+		{
+			name:          "base64 with non-zero padding bits is rejected",
+			input:         `keyId=key-1,signature="AB=="`,
 			errorContains: "invalid 'signature' value",
 		},
 		{
@@ -369,7 +374,7 @@ func TestCavageVerifierRejectsSemanticallyInvalidParameters(t *testing.T) {
 func TestSerializeCavageParamsPreservesParametersThroughRoundTrip(t *testing.T) {
 	want := &sigre.ExportForTesting_cavageParams{
 		KeyID:            "key\"quote\\slash",
-		Signature:        "c2ln",
+		Signature:        []byte("sig"),
 		Algorithm:        "hs2019",
 		AlgorithmPresent: true,
 		Created:          "1618952679",
@@ -402,7 +407,7 @@ func TestSerializeCavageParamsPreservesExpiresDecimal(t *testing.T) {
 		t.Run(value, func(t *testing.T) {
 			params := &sigre.ExportForTesting_cavageParams{
 				KeyID:          "key",
-				Signature:      "c2ln",
+				Signature:      []byte("sig"),
 				Expires:        value,
 				ExpiresPresent: true,
 			}
@@ -432,14 +437,14 @@ func TestSerializeCavageParamsRejectsUnsafeValues(t *testing.T) {
 		name   string
 		params *sigre.ExportForTesting_cavageParams
 	}{
-		{name: "newline in keyId", params: &sigre.ExportForTesting_cavageParams{KeyID: "key\nvalue", Signature: "c2ln"}},
-		{name: "carriage return in keyId", params: &sigre.ExportForTesting_cavageParams{KeyID: "key\rvalue", Signature: "c2ln"}},
-		{name: "NUL in keyId", params: &sigre.ExportForTesting_cavageParams{KeyID: "key\x00value", Signature: "c2ln"}},
-		{name: "DEL in keyId", params: &sigre.ExportForTesting_cavageParams{KeyID: "key\x7fvalue", Signature: "c2ln"}},
-		{name: "control in algorithm", params: &sigre.ExportForTesting_cavageParams{KeyID: "key", Signature: "c2ln", Algorithm: "hs2019\n"}},
-		{name: "newline in headers", params: &sigre.ExportForTesting_cavageParams{KeyID: "key", Signature: "c2ln", Headers: []string{"date\nx-test"}}},
-		{name: "empty expires", params: &sigre.ExportForTesting_cavageParams{KeyID: "key", Signature: "c2ln", ExpiresPresent: true}},
-		{name: "space in created", params: &sigre.ExportForTesting_cavageParams{KeyID: "key", Signature: "c2ln", Created: "1 2"}},
+		{name: "newline in keyId", params: &sigre.ExportForTesting_cavageParams{KeyID: "key\nvalue", Signature: []byte("sig")}},
+		{name: "carriage return in keyId", params: &sigre.ExportForTesting_cavageParams{KeyID: "key\rvalue", Signature: []byte("sig")}},
+		{name: "NUL in keyId", params: &sigre.ExportForTesting_cavageParams{KeyID: "key\x00value", Signature: []byte("sig")}},
+		{name: "DEL in keyId", params: &sigre.ExportForTesting_cavageParams{KeyID: "key\x7fvalue", Signature: []byte("sig")}},
+		{name: "control in algorithm", params: &sigre.ExportForTesting_cavageParams{KeyID: "key", Signature: []byte("sig"), Algorithm: "hs2019\n"}},
+		{name: "newline in headers", params: &sigre.ExportForTesting_cavageParams{KeyID: "key", Signature: []byte("sig"), Headers: []string{"date\nx-test"}}},
+		{name: "empty expires", params: &sigre.ExportForTesting_cavageParams{KeyID: "key", Signature: []byte("sig"), ExpiresPresent: true}},
+		{name: "space in created", params: &sigre.ExportForTesting_cavageParams{KeyID: "key", Signature: []byte("sig"), Created: "1 2"}},
 	}
 
 	for _, tc := range testCases {
@@ -473,7 +478,7 @@ func TestParseCavageParamsDoesNotScaleAllocationsWithIgnoredQuotedPairs(t *testi
 		if err != nil {
 			panic(err)
 		}
-		if params.KeyID != "key" || params.Signature != "c2ln" {
+		if params.KeyID != "key" || string(params.Signature) != "sig" {
 			panic("parser did not preserve the known parameters")
 		}
 	}
@@ -522,7 +527,7 @@ func FuzzParseCavageParams(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if params == nil || params.KeyID == "" || params.Signature == "" {
+		if params == nil || params.KeyID == "" || len(params.Signature) == 0 {
 			t.Fatal("parser returned incomplete parameters with nil error")
 		}
 

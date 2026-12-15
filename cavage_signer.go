@@ -2,7 +2,6 @@ package sigre
 
 import (
 	"crypto"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"slices"
@@ -391,7 +390,7 @@ func (s *CavageSigner) signMessage(
 	}
 	params := cavageParams{
 		KeyID:          metadata.KeyID,
-		Signature:      base64.StdEncoding.EncodeToString(signature),
+		Signature:      signature,
 		Algorithm:      configuration.algorithm,
 		Created:        created,
 		Expires:        expires,

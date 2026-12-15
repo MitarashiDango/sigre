@@ -24,9 +24,6 @@ func invalidCavageCONNECTRequestTarget() error {
 }
 
 func outgoingCavageRequestTarget(req *http.Request) (string, error) {
-	if req == nil {
-		return "", fmt.Errorf("%w: %s is included, but request-target is missing", ErrInvalidHTTPMessage, CavageRequestTarget)
-	}
 	if req.Method == http.MethodConnect {
 		return "", invalidCavageCONNECTRequestTarget()
 	}
@@ -37,9 +34,6 @@ func outgoingCavageRequestTarget(req *http.Request) (string, error) {
 // OPTIONS target with an empty path and no query, because RFC 9112 Section 3.2.4
 // has the last proxy forward such a target to the origin server as "*".
 func receivedCavageRequestTarget(req *http.Request) (string, error) {
-	if req == nil {
-		return "", fmt.Errorf("%w: request-target is required by %s", ErrInvalidHTTPMessage, CavageRequestTarget)
-	}
 	if req.Method == http.MethodConnect {
 		return "", invalidCavageCONNECTRequestTarget()
 	}

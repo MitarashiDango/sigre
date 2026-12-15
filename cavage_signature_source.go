@@ -17,7 +17,7 @@ func requestCavageSignatureCandidate(h http.Header, source CavageRequestSignatur
 		return cavageSignatureHeaderCandidate(h)
 	case CavageRequestSignatureSourceAuthorization:
 		return cavageAuthorizationSignatureCandidate(h)
-	case CavageRequestSignatureSourceSignatureOrAuthorization:
+	default:
 		signature, signatureErr := cavageSignatureHeaderCandidate(h)
 		authorization, authorizationErr := cavageAuthorizationSignatureCandidate(h)
 		if signatureErr != nil || authorizationErr != nil || signature.placement != 0 && authorization.placement != 0 {
@@ -27,8 +27,6 @@ func requestCavageSignatureCandidate(h http.Header, source CavageRequestSignatur
 			return signature, nil
 		}
 		return authorization, nil
-	default:
-		return cavageSignatureCandidate{}, fmt.Errorf("%w: unsupported request signature source %d", ErrInvalidVerificationOptions, source)
 	}
 }
 

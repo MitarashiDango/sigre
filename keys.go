@@ -111,7 +111,7 @@ func validatePrivateKey(key crypto.PrivateKey, expected algorithmKeyKind) error 
 		}
 		// Intentionally inspect the deprecated X, Y, and D fields: SignASN1 and
 		// PrivateKey.Bytes can panic when key fields are nil.
-		if privateKey.Curve == nil || privateKey.X == nil || privateKey.Y == nil || privateKey.D == nil {
+		if privateKey.X == nil || privateKey.Y == nil || privateKey.D == nil {
 			return fmt.Errorf("%w: invalid ECDSA private key", ErrUnsupportedKeyFormat)
 		}
 		if _, err := privateKey.Bytes(); err != nil {
@@ -129,7 +129,7 @@ func validatePrivateKey(key crypto.PrivateKey, expected algorithmKeyKind) error 
 			return fmt.Errorf("%w: invalid Ed25519 private key length %d", ErrUnsupportedKeyFormat, len(privateKey))
 		}
 	default:
-		return fmt.Errorf("%w: SigningKey received a non-asymmetric AlgorithmID", ErrAlgorithmMismatch)
+		return fmt.Errorf("%w: HMAC AlgorithmID must be used with HMACSigningKey", ErrAlgorithmMismatch)
 	}
 	return nil
 }
@@ -179,7 +179,7 @@ func validateVerificationPublicKey(key crypto.PublicKey, expected algorithmKeyKi
 		}
 		// Intentionally inspect the deprecated X and Y fields: VerifyASN1 and
 		// PublicKey.Bytes can panic when key fields are nil.
-		if publicKey.Curve == nil || publicKey.X == nil || publicKey.Y == nil {
+		if publicKey.X == nil || publicKey.Y == nil {
 			return fmt.Errorf("%w: invalid ECDSA public key", ErrUnsupportedKeyFormat)
 		}
 		if _, err := publicKey.Bytes(); err != nil {
@@ -194,7 +194,7 @@ func validateVerificationPublicKey(key crypto.PublicKey, expected algorithmKeyKi
 			return fmt.Errorf("%w: invalid Ed25519 public key length %d", ErrUnsupportedKeyFormat, len(publicKey))
 		}
 	default:
-		return fmt.Errorf("%w: asymmetric verification received a non-public-key AlgorithmID", ErrAlgorithmMismatch)
+		return fmt.Errorf("%w: HMAC AlgorithmID must be used with VerifyHMAC", ErrAlgorithmMismatch)
 	}
 	return nil
 }

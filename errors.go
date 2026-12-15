@@ -110,10 +110,6 @@ func wrapError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var se *Error
-	if errors.As(err, &se) {
-		return err
-	}
 	return &Error{Err: err}
 }
 

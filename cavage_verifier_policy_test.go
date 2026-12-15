@@ -847,6 +847,11 @@ func TestCavageVerifierEnforcesConfiguredAlgorithmRestrictions(t *testing.T) {
 		err = verifier.Verify(signature, rsa256Key)
 		assertPackageError(t, err, sigre.ErrVerification)
 	})
+	t.Run("empty label is not treated as an omitted algorithm", func(t *testing.T) {
+		params := `keyId="` + verifierPolicyKeyID + `",signature="c2ln",algorithm="",headers="x-test"`
+		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
+		assertPackageError(t, err, sigre.ErrInvalidSignatureAlgorithm)
+	})
 	t.Run("RequireAlgorithm controls omission and rejects missing algorithm", func(t *testing.T) {
 		params := verifierPolicyParameters("", "x-test", "")
 		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{RequireAlgorithm: true})

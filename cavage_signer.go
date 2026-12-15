@@ -223,7 +223,7 @@ func (s *CavageSigner) SignRequestWithHMAC(
 		return wrapError(err)
 	}
 	err = s.signRequestWith(req, key.Metadata, algorithm, placement, opts, func(data []byte) ([]byte, error) {
-		return computeHMAC(algorithm.hash, key.Secret, data)
+		return computeHMAC(algorithm.hash, key.Secret, data), nil
 	})
 	return wrapError(err)
 }
@@ -243,7 +243,7 @@ func (s *CavageSigner) SignResponseWithHMAC(
 		return wrapError(err)
 	}
 	err = s.signResponseWith(res, key.Metadata, algorithm, opts, func(data []byte) ([]byte, error) {
-		return computeHMAC(algorithm.hash, key.Secret, data)
+		return computeHMAC(algorithm.hash, key.Secret, data), nil
 	})
 	return wrapError(err)
 }
@@ -416,9 +416,6 @@ func validateSigningKey(key SigningKey) (algorithmDefinition, crypto.PrivateKey,
 	if key.PrivateKey == nil {
 		return algorithmDefinition{}, nil, ErrMissingPrivateKey
 	}
-	if algorithm.keyKind == algorithmKeyHMAC {
-		return algorithmDefinition{}, nil, fmt.Errorf("%w: HMAC AlgorithmID must be used with HMACSigningKey", ErrAlgorithmMismatch)
-	}
 	privateKey := normalizeEd25519PrivateKey(key.PrivateKey)
 	if err := validatePrivateKey(privateKey, algorithm.keyKind); err != nil {
 		return algorithmDefinition{}, nil, err
@@ -533,9 +530,6 @@ func resolveCavageSigningAlgorithmField(id AlgorithmID, compatibility CavageSign
 		}
 		return hs2019, nil
 	case CavageAlgorithmFieldOmitted:
-		if _, err := algorithmDefinitionFor(id); err != nil {
-			return "", invalidCavageSigningOptions("invalid AlgorithmID: %v", err)
-		}
 		return "", nil
 	case CavageAlgorithmFieldLegacy:
 		label, ok := legacyCavageAlgorithmLabel(id)

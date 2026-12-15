@@ -196,9 +196,6 @@ func (v *CavageVerifier) Verify(signature *CavageSignature, key VerificationKey)
 	if isMissingPublicKey(publicKey) {
 		return wrapError(ErrMissingPublicKey)
 	}
-	if algorithm.keyKind == algorithmKeyHMAC {
-		return wrapError(fmt.Errorf("%w: HMAC AlgorithmID must be used with VerifyHMAC", ErrAlgorithmMismatch))
-	}
 	if err := validateVerificationPublicKey(publicKey, algorithm.keyKind); err != nil {
 		return wrapError(err)
 	}
@@ -531,9 +528,6 @@ func resolveCavageRequestTarget(message cavageMessageSnapshot, headers []string)
 			return "", err
 		}
 	}
-	if requestTarget == "" {
-		return "", fmt.Errorf("%w: request-target is required by %s", ErrInvalidHTTPMessage, CavageRequestTarget)
-	}
 	return requestTarget, nil
 }
 
@@ -592,10 +586,6 @@ func (v *CavageVerifier) validateCavageAlgorithmLabelPolicy(params *cavageParams
 		return nil
 	}
 	label := params.Algorithm
-	if label == "" {
-		return fmt.Errorf("%w: algorithm label is empty", ErrInvalidSignatureAlgorithm)
-	}
-
 	switch label {
 	case hs2019:
 		for id := range v.config.allowedAlgorithms {

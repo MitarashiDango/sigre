@@ -118,7 +118,7 @@ func (v *CavageVerifier) ParseRequest(req *http.Request) (*CavageSignature, erro
 	if candidate.placement == 0 {
 		return nil, wrapError(ErrMissingSignature)
 	}
-	snapshot := cavageMessageSnapshot{
+	message := cavageReceivedMessage{
 		isRequest: true,
 		host:      req.Host,
 		method:    req.Method,
@@ -127,7 +127,7 @@ func (v *CavageVerifier) ParseRequest(req *http.Request) (*CavageSignature, erro
 		},
 		header: req.Header,
 	}
-	signature, err := v.parse(candidate, snapshot)
+	signature, err := v.parse(candidate, message)
 	return signature, wrapError(err)
 }
 
@@ -153,14 +153,14 @@ func (v *CavageVerifier) ParseResponse(res *http.Response) (*CavageSignature, er
 	if candidate.placement == 0 {
 		return nil, wrapError(ErrMissingSignature)
 	}
-	snapshot := cavageMessageSnapshot{header: res.Header}
+	message := cavageReceivedMessage{header: res.Header}
 	if res.Request != nil {
-		snapshot.method = associatedRequestMethod(res.Request)
-		snapshot.resolveRequestTarget = func() (string, error) {
+		message.method = associatedRequestMethod(res.Request)
+		message.resolveRequestTarget = func() (string, error) {
 			return associatedCavageRequestTarget(res.Request)
 		}
 	}
-	signature, err := v.parse(candidate, snapshot)
+	signature, err := v.parse(candidate, message)
 	return signature, wrapError(err)
 }
 
@@ -385,7 +385,7 @@ func (v *CavageVerifier) validateSignature(signature *CavageSignature) error {
 	return nil
 }
 
-type cavageMessageSnapshot struct {
+type cavageReceivedMessage struct {
 	isRequest            bool
 	host                 string
 	method               string
@@ -393,7 +393,7 @@ type cavageMessageSnapshot struct {
 	header               http.Header
 }
 
-func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavageMessageSnapshot) (*CavageSignature, error) {
+func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavageReceivedMessage) (*CavageSignature, error) {
 	params, err := parseCavageParams(candidate.value)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidSignatureParameters, err)
@@ -424,7 +424,7 @@ func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavag
 	if err != nil {
 		return nil, err
 	}
-	ownedHeaders, err := snapshotCavageSignedFields(message, headers)
+	signingHeader, err := resolveCavageSignedFields(message, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +437,7 @@ func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavag
 		headers,
 		message.method,
 		requestTarget,
-		ownedHeaders,
+		signingHeader,
 		params.Created,
 		params.Expires,
 	)
@@ -464,7 +464,7 @@ func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavag
 		signedHeaders:    headers,
 		headersExplicit:  params.HeadersPresent,
 		signature:        params.Signature,
-		signingString:    append([]byte(nil), buf.Bytes()...),
+		signingString:    buf.Bytes(),
 	}, nil
 }
 
@@ -507,7 +507,7 @@ func (v *CavageVerifier) parseCavageDateForPolicy(header http.Header) (time.Time
 	return parsedDate, nil
 }
 
-func resolveCavageRequestTarget(message cavageMessageSnapshot, headers []string) (string, error) {
+func resolveCavageRequestTarget(message cavageReceivedMessage, headers []string) (string, error) {
 	if !slices.Contains(headers, CavageRequestTarget) {
 		return "", nil
 	}
@@ -609,8 +609,8 @@ func (v *CavageVerifier) hs2019Permits(id AlgorithmID) bool {
 
 // net/http's HTTP/1 reader removes Host from a received request's Header and
 // uses Request.Host instead.
-func snapshotCavageSignedFields(message cavageMessageSnapshot, signedHeaders []string) (http.Header, error) {
-	owned := make(http.Header)
+func resolveCavageSignedFields(message cavageReceivedMessage, signedHeaders []string) (http.Header, error) {
+	resolved := make(http.Header)
 	for _, name := range signedHeaders {
 		switch name {
 		case CavageRequestTarget, CavageCreated, CavageExpires:
@@ -620,7 +620,7 @@ func snapshotCavageSignedFields(message cavageMessageSnapshot, signedHeaders []s
 				if message.host == "" {
 					return nil, fmt.Errorf("%w: host", ErrSignedHeaderMissing)
 				}
-				owned["Host"] = []string{message.host}
+				resolved["Host"] = []string{message.host}
 				continue
 			}
 		}
@@ -630,9 +630,9 @@ func snapshotCavageSignedFields(message cavageMessageSnapshot, signedHeaders []s
 		if !ok || len(values) == 0 {
 			return nil, fmt.Errorf("%w: %s", ErrSignedHeaderMissing, name)
 		}
-		owned[canonicalName] = append([]string(nil), values...)
+		resolved[canonicalName] = values
 	}
-	return owned, nil
+	return resolved, nil
 }
 
 func (v *CavageVerifier) currentTime() time.Time {

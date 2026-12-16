@@ -398,6 +398,43 @@ func TestCavageVerifierPreservesParsedHostAndFieldsAfterMessageMutation(t *testi
 	})
 }
 
+func TestCavageVerifierPreservesParsedSignatureAfterParsingAnotherMessage(t *testing.T) {
+	first := &http.Request{
+		Method:     http.MethodPost,
+		RequestURI: "/first",
+		URL:        &url.URL{Path: "/first"},
+		Host:       "first.example",
+		Header: http.Header{
+			"Signature": {fixedCavageHMACHeader(t, "host: first.example\nx-test: first", "host x-test")},
+			"X-Test":    {"first"},
+		},
+	}
+	// The two signing strings have the same length, so an implementation that
+	// reuses one buffer for both would overwrite the first one in place.
+	later := &http.Request{
+		Method:     http.MethodPost,
+		RequestURI: "/later",
+		URL:        &url.URL{Path: "/later"},
+		Host:       "later.example",
+		Header: http.Header{
+			"Signature": {fixedCavageHMACHeader(t, "host: later.example\nx-test: later", "host x-test")},
+			"X-Test":    {"later"},
+		},
+	}
+
+	verifier := newSigningStringVerifier(t)
+	firstSignature, err := verifier.ParseRequest(first)
+	if err != nil {
+		t.Fatalf("ParseRequest(first) failed: %v", err)
+	}
+	if _, err := verifier.ParseRequest(later); err != nil {
+		t.Fatalf("ParseRequest(later) failed: %v", err)
+	}
+	if err := verifier.VerifyHMAC(firstSignature, signingStringVerificationKey()); err != nil {
+		t.Fatalf("parsing another message changed verification result: %v", err)
+	}
+}
+
 func TestCavageRequestVerifierDoesNotModifyRequestWhenHostIsMissing(t *testing.T) {
 	body := &receivedCountingBody{}
 	req := &http.Request{

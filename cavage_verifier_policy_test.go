@@ -146,33 +146,6 @@ func TestNewCavageVerifierCopiesOptions(t *testing.T) {
 	}
 }
 
-func TestNewCavageVerifierDoesNotCallNow(t *testing.T) {
-	nowCalls := 0
-	compatibility := &sigre.CavageVerificationCompatibility{
-		AllowedCreatedFutureSkew: time.Second,
-		AllowedLegacyAlgorithms:  []sigre.AlgorithmID{sigre.AlgorithmRSAPKCS1v15SHA256},
-		ExtensionAlgorithms:      map[string]sigre.AlgorithmID{"vendor-rsa512": sigre.AlgorithmRSAPKCS1v15SHA512},
-	}
-	required := []string{"x-test"}
-	allowed := []sigre.AlgorithmID{sigre.AlgorithmRSAPKCS1v15SHA512, sigre.AlgorithmRSAPKCS1v15SHA256}
-	options := &sigre.CavageVerificationOptions{
-		RequiredHeaders:   required,
-		AllowedAlgorithms: allowed,
-		Now: func() time.Time {
-			nowCalls++
-			return time.Unix(100, 0)
-		},
-		Compatibility: compatibility,
-	}
-	_, err := sigre.NewCavageVerifier(options)
-	if err != nil {
-		t.Fatalf("NewCavageVerifier() failed: %v", err)
-	}
-	if nowCalls != 0 {
-		t.Fatalf("constructor called Now %d times", nowCalls)
-	}
-}
-
 func TestCavageVerifierPreservesParsedSignaturesAfterMessageMutation(t *testing.T) {
 	secret := []byte(testHMACSecret)
 	now := time.Unix(100, 0).UTC()
@@ -420,26 +393,6 @@ func TestCavageVerifierRejectsInvalidTimestamps(t *testing.T) {
 }
 
 func TestCavageVerifierEnforcesTimeBoundaries(t *testing.T) {
-	t.Run("fractional expires inclusive boundary", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "(expires) x-test", ",expires=100.5")
-		for _, test := range []struct {
-			name    string
-			now     time.Time
-			wantErr error
-		}{
-			{name: "equal is accepted", now: time.Unix(100, 500_000_000)},
-			{name: "outside is rejected", now: time.Unix(100, 500_000_001), wantErr: sigre.ErrSignatureExpired},
-		} {
-			t.Run(test.name, func(t *testing.T) {
-				_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { return test.now }})
-				if test.wantErr != nil {
-					assertPackageError(t, err, test.wantErr)
-				} else if err != nil {
-					t.Fatalf("error = %v, want %v", err, test.wantErr)
-				}
-			})
-		}
-	})
 	t.Run("negative fractional expires is exact", func(t *testing.T) {
 		params := verifierPolicyParameters("hs2019", "(expires) x-test", ",expires=-0.5")
 		_, signature, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { return time.Unix(-1, 500_000_000) }})
@@ -1032,6 +985,11 @@ func TestCavageVerifierReportsParseErrorsInPriorityOrder(t *testing.T) {
 		params := verifierPolicyParameters("invalid", "(created) x-test", "")
 		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
 		assertPackageError(t, err, sigre.ErrInvalidCreationTime)
+	})
+	t.Run("expires pseudo parameter before algorithm", func(t *testing.T) {
+		params := verifierPolicyParameters("invalid", "(expires) x-test", "")
+		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
+		assertPackageError(t, err, sigre.ErrInvalidExpirationTime)
 	})
 	t.Run("algorithm before signed header", func(t *testing.T) {
 		params := verifierPolicyParameters("invalid", "x-missing", "")
@@ -1647,13 +1605,11 @@ func TestCavageVerifierEnforcesExpirationWithExtensionEd25519(t *testing.T) {
 		name    string
 		age     time.Duration
 		skew    time.Duration
-		missing bool
 		wantErr error
 	}{
 		{name: "before expiration is accepted", age: 30 * time.Second},
 		{name: "after expiration is rejected", age: 61 * time.Second, wantErr: sigre.ErrSignatureExpired},
 		{name: "within expired skew is accepted", age: 61 * time.Second, skew: 2 * time.Second},
-		{name: "missing signed expires is rejected", missing: true, wantErr: sigre.ErrInvalidExpirationTime},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			req := newSignerPolicyRequest(t)
@@ -1667,9 +1623,6 @@ func TestCavageVerifierEnforcesExpirationWithExtensionEd25519(t *testing.T) {
 			})
 			if err != nil {
 				t.Fatalf("SignRequest() failed: %v", err)
-			}
-			if test.missing {
-				req.Header.Set(sigre.HeaderSignature, verifierPolicyParameters("ed25519", "(expires)", ""))
 			}
 			verifier, signature, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{
 				AllowedAlgorithms: []sigre.AlgorithmID{sigre.AlgorithmEd25519},

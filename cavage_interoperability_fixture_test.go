@@ -305,8 +305,6 @@ func (f cavageInteroperabilityFixture) strictRejectionError(t *testing.T) error 
 	switch f.StrictRejection {
 	case "ErrInvalidSignatureAlgorithm":
 		return sigre.ErrInvalidSignatureAlgorithm
-	case "ErrAlgorithmMismatch":
-		return sigre.ErrAlgorithmMismatch
 	default:
 		t.Fatalf("fixture %q has unsupported strict rejection %q", f.ID, f.StrictRejection)
 		return nil
@@ -387,8 +385,6 @@ func interoperabilityAlgorithmID(t *testing.T, fixtureID, name string) sigre.Alg
 		return sigre.AlgorithmRSAPKCS1v15SHA256
 	case "AlgorithmRSAPKCS1v15SHA512":
 		return sigre.AlgorithmRSAPKCS1v15SHA512
-	case "AlgorithmECDSAASN1SHA512":
-		return sigre.AlgorithmECDSAASN1SHA512
 	default:
 		t.Fatalf("fixture %q refers to unsupported AlgorithmID name %q", fixtureID, name)
 		return 0

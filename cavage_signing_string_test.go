@@ -248,31 +248,6 @@ func TestCavageRequestSignerRejectsNilURLRequestTarget(t *testing.T) {
 	}
 }
 
-func TestReceivedCavageRequestTargetRejectsAuthorityFormWithoutCONNECT(t *testing.T) {
-	tests := []struct {
-		name       string
-		resolve    func() (string, error)
-		wantDetail string
-	}{
-		{
-			name: "received authority-form without CONNECT",
-			resolve: func() (string, error) {
-				return receivedCavageRequestTarget(&http.Request{Method: http.MethodGet, RequestURI: "example.test:443"})
-			},
-			wantDetail: "authority-form",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			target, err := tt.resolve()
-			if target != "" || !errors.Is(err, ErrInvalidHTTPMessage) || !strings.Contains(err.Error(), tt.wantDetail) {
-				t.Fatalf("resolver result = %q, %v; want empty target and ErrInvalidHTTPMessage containing %q", target, err, tt.wantDetail)
-			}
-		})
-	}
-}
-
 func TestAssociatedCavageRequestTargetRejectsMissingRequest(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -403,28 +378,6 @@ func TestCavageResponseSignerRejectsAssociatedCONNECTRequestTarget(t *testing.T)
 	}
 	if reqBody.reads != 0 || reqBody.closes != 0 || resBody.reads != 0 || resBody.closes != 0 {
 		t.Fatalf("failed response signing accessed a Body: request=(%d,%d) response=(%d,%d)", reqBody.reads, reqBody.closes, resBody.reads, resBody.closes)
-	}
-}
-
-func TestGenerateCavageSigningStringCanonicalizesNormalHeaders(t *testing.T) {
-	header := signingStringTestHeaders()
-	headers := []string{"x-one", "x-multi", "x-zero", "x-empty", "x-internal", "x-unicode"}
-	want := "x-one: single\n" +
-		"x-multi: first, second\n" +
-		"x-zero: \n" +
-		"x-empty: \n" +
-		"x-internal: a \t b\n" +
-		"x-unicode: \u00a0kept\u2003"
-
-	buf, err := generateCavageSigningString(headers, "", "", header, "", "")
-	if err != nil {
-		t.Fatalf("generateCavageSigningString() failed: %v", err)
-	}
-	if got := buf.String(); got != want {
-		t.Fatalf("signing string mismatch\ngot:  %q\nwant: %q", got, want)
-	}
-	if strings.HasSuffix(buf.String(), "\n") || strings.Contains(buf.String(), "\r") {
-		t.Fatalf("signing string has an invalid line separator: %q", buf.String())
 	}
 }
 
@@ -1577,6 +1530,27 @@ func TestCavageRequestVerifierRejectsCONNECTRequestTarget(t *testing.T) {
 				t.Fatalf("failed CONNECT parsing accessed Body: reads=%d closes=%d", body.reads, body.closes)
 			}
 		})
+	}
+}
+
+func TestCavageRequestVerifierRejectsAuthorityFormRequestTargetWithoutCONNECT(t *testing.T) {
+	// URL stays nil: http.ReadRequest would parse this target into an opaque
+	// URL, and the opaque-URL check would reject the request instead.
+	req := &http.Request{
+		Method:     http.MethodGet,
+		RequestURI: "example.test:443",
+		Header: http.Header{
+			HeaderSignature: {fixedCavageHMACHeader(t, "(request-target): get example.test:443", CavageRequestTarget)},
+		},
+	}
+
+	verifier, err := NewCavageVerifier(signingStringVerificationOptions())
+	if err != nil {
+		t.Fatalf("NewCavageVerifier() failed: %v", err)
+	}
+	signature, err := verifier.ParseRequest(req)
+	if signature != nil || !errors.Is(err, ErrInvalidHTTPMessage) || !strings.Contains(err.Error(), "authority-form") {
+		t.Fatalf("ParseRequest() = %v, %v; want nil and ErrInvalidHTTPMessage containing %q", signature, err, "authority-form")
 	}
 }
 

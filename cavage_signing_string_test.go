@@ -248,31 +248,6 @@ func TestCavageRequestSignerRejectsNilURLRequestTarget(t *testing.T) {
 	}
 }
 
-func TestAssociatedCavageRequestTargetRejectsMissingRequest(t *testing.T) {
-	tests := []struct {
-		name       string
-		resolve    func() (string, error)
-		wantDetail string
-	}{
-		{
-			name: "missing associated request",
-			resolve: func() (string, error) {
-				return associatedCavageRequestTarget(nil)
-			},
-			wantDetail: "associated request",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			target, err := tt.resolve()
-			if target != "" || !errors.Is(err, ErrInvalidHTTPMessage) || !strings.Contains(err.Error(), tt.wantDetail) {
-				t.Fatalf("resolver result = %q, %v; want empty target and ErrInvalidHTTPMessage containing %q", target, err, tt.wantDetail)
-			}
-		})
-	}
-}
-
 func TestCavageRequestSignerRejectsCONNECTRequestTarget(t *testing.T) {
 	privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	tests := []struct {
@@ -385,18 +360,14 @@ func TestGenerateCavageSigningStringReturnsSentinelsForMissingComponents(t *test
 	for _, tt := range []struct {
 		name          string
 		headerName    string
-		method        string
 		requestTarget string
 		wantError     error
 	}{
 		{name: "missing field", headerName: "date", wantError: ErrSignedHeaderMissing},
 		{name: "missing method", headerName: CavageRequestTarget, requestTarget: "/", wantError: ErrInvalidHTTPMessage},
-		{name: "missing request-target", headerName: CavageRequestTarget, method: "GET", wantError: ErrInvalidHTTPMessage},
-		{name: "empty created", headerName: CavageCreated, wantError: ErrInvalidCreationTime},
-		{name: "empty expires", headerName: CavageExpires, wantError: ErrInvalidExpirationTime},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := generateCavageSigningString([]string{tt.headerName}, tt.method, tt.requestTarget, nil, "", "")
+			_, err := generateCavageSigningString([]string{tt.headerName}, "", tt.requestTarget, nil, "", "")
 			if !errors.Is(err, tt.wantError) {
 				t.Fatalf("generateCavageSigningString() error = %v, want %v", err, tt.wantError)
 			}

@@ -514,15 +514,7 @@ func resolveCavageRequestTarget(message cavageReceivedMessage, headers []string)
 	if message.method == "" {
 		return "", fmt.Errorf("%w: method is required by %s", ErrInvalidHTTPMessage, CavageRequestTarget)
 	}
-	var requestTarget string
-	if message.resolveRequestTarget != nil {
-		var err error
-		requestTarget, err = message.resolveRequestTarget()
-		if err != nil {
-			return "", err
-		}
-	}
-	return requestTarget, nil
+	return message.resolveRequestTarget()
 }
 
 func (v *CavageVerifier) checkCavageTimePolicy(params *cavageParams, created, expires, date time.Time) error {

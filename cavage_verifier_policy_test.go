@@ -380,16 +380,32 @@ func TestCavageVerifierRejectsInvalidTimestamps(t *testing.T) {
 		})
 	}
 
-	t.Run("missing signed created", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "(created) x-test", "")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
-		assertPackageError(t, err, sigre.ErrInvalidCreationTime)
-	})
-	t.Run("missing signed expires", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "(expires) x-test", "")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
-		assertPackageError(t, err, sigre.ErrInvalidExpirationTime)
-	})
+	extensionOptions := &sigre.CavageVerificationOptions{
+		Compatibility: &sigre.CavageVerificationCompatibility{
+			ExtensionAlgorithms: map[string]sigre.AlgorithmID{"vendor-ed25519": sigre.AlgorithmEd25519},
+		},
+	}
+	for _, test := range []struct {
+		name      string
+		algorithm string
+		headers   string
+		opts      *sigre.CavageVerificationOptions
+		wantErr   error
+	}{
+		{name: "missing signed created", algorithm: "hs2019", headers: "(created) x-test", wantErr: sigre.ErrInvalidCreationTime},
+		{name: "missing created with omitted headers", algorithm: "hs2019", wantErr: sigre.ErrInvalidCreationTime},
+		{name: "missing signed created without algorithm", headers: "(created) x-test", wantErr: sigre.ErrInvalidCreationTime},
+		{name: "missing signed created with extension label", algorithm: "vendor-ed25519", headers: "(created) x-test", opts: extensionOptions, wantErr: sigre.ErrInvalidCreationTime},
+		{name: "missing signed expires", algorithm: "hs2019", headers: "(expires) x-test", wantErr: sigre.ErrInvalidExpirationTime},
+		{name: "missing signed expires without algorithm", headers: "(expires) x-test", wantErr: sigre.ErrInvalidExpirationTime},
+		{name: "missing signed expires with extension label", algorithm: "vendor-ed25519", headers: "(expires) x-test", opts: extensionOptions, wantErr: sigre.ErrInvalidExpirationTime},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			params := verifierPolicyParameters(test.algorithm, test.headers, "")
+			_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), test.opts)
+			assertPackageError(t, err, test.wantErr)
+		})
+	}
 }
 
 func TestCavageVerifierEnforcesTimeBoundaries(t *testing.T) {

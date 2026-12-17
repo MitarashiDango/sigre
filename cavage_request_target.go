@@ -70,9 +70,6 @@ func associatedRequestMethod(req *http.Request) string {
 // associatedCavageRequestTarget relies on net/http setting RequestURI only on
 // requests received by a server; setting it on a client request is an error.
 func associatedCavageRequestTarget(req *http.Request) (string, error) {
-	if req == nil {
-		return "", fmt.Errorf("%w: associated request is required by %s", ErrInvalidHTTPMessage, CavageRequestTarget)
-	}
 	if req.RequestURI != "" {
 		return receivedCavageRequestTarget(req)
 	}

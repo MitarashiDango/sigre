@@ -863,6 +863,20 @@ func TestCavageSignerSetsExpirationFromExpiresAfter(t *testing.T) {
 		}
 	})
 
+	t.Run("expiration without created", func(t *testing.T) {
+		req := newSignerPolicyRequest(t)
+		opts := &sigre.CavageSigningOptions{
+			ExpiresAfter:  50 * time.Millisecond,
+			Compatibility: &sigre.CavageSigningCompatibility{ExactHeaders: []string{sigre.CavageRequestTarget, sigre.CavageExpires}},
+		}
+		if err := signer.SignRequest(req, key, sigre.CavageSignaturePlacementSignature, opts); err != nil {
+			t.Fatalf("signing failed: %v", err)
+		}
+		if expires, _ := signerPolicyParameter(t, req.Header.Get(sigre.HeaderSignature), "expires"); expires != "100.95" {
+			t.Fatalf("expires = %q, want 100.95", expires)
+		}
+	})
+
 	t.Run("HMAC response preserves fractional expiration", func(t *testing.T) {
 		secret := []byte(testHMACSecret)
 		res := newSignerPolicyResponse()

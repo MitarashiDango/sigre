@@ -82,21 +82,12 @@ func generateCavageSigningString(
 			if method == "" {
 				return nil, fmt.Errorf("%w: '%s' is included, but method is missing", ErrInvalidHTTPMessage, CavageRequestTarget)
 			}
-			if requestTarget == "" {
-				return nil, fmt.Errorf("%w: '%s' is included, but request-target is missing", ErrInvalidHTTPMessage, CavageRequestTarget)
-			}
 			buf.WriteString(strings.ToLower(method))
 			buf.WriteString(" ")
 			buf.WriteString(requestTarget)
 		case CavageCreated:
-			if createdValue == "" {
-				return nil, fmt.Errorf("%w: '%s' is included in signing string, but 'created' value is empty", ErrInvalidCreationTime, CavageCreated)
-			}
 			buf.WriteString(createdValue)
 		case CavageExpires:
-			if expiresValue == "" {
-				return nil, fmt.Errorf("%w: '%s' is included in signing string, but 'expires' value is empty", ErrInvalidExpirationTime, CavageExpires)
-			}
 			buf.WriteString(expiresValue)
 		default:
 			vals, ok := header[http.CanonicalHeaderKey(name)]

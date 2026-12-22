@@ -114,7 +114,7 @@ func TestCavageSignerRequiresCanonicalMapKeysOnlyForSignedFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseRequest() failed: %v", err)
 			}
-			if err := verifier.VerifyHMAC(signature, HMACVerificationKey{Metadata: key.Metadata, Secret: key.Secret}); err != nil {
+			if err := verifier.VerifyHMAC(signature, HMACVerificationKey(key)); err != nil {
 				t.Fatalf("VerifyHMAC() after Request.Write() failed: %v", err)
 			}
 		})

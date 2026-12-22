@@ -1358,7 +1358,7 @@ func TestCavageSignerReplacesExistingAuthorizationForAuthorizationPlacement(t *t
 			verifier, signature := parseSignerPolicyRequest(t, received, testFixedTime, &sigre.CavageVerificationOptions{
 				RequestSignatureSource: sigre.CavageRequestSignatureSourceAuthorization,
 			})
-			if err := verifier.VerifyHMAC(signature, sigre.HMACVerificationKey{Metadata: key.Metadata, Secret: key.Secret}); err != nil {
+			if err := verifier.VerifyHMAC(signature, sigre.HMACVerificationKey(key)); err != nil {
 				t.Fatalf("VerifyHMAC() after Request.Write() failed: %v", err)
 			}
 		})

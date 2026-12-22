@@ -202,7 +202,7 @@ func validateCavageInteroperabilityFixture(t *testing.T, fixture *cavageInterope
 		t.Fatalf("fixture %q is missing key, time, or strict-rejection metadata", fixture.ID)
 	}
 	fixture.algorithmID(t)
-	fixture.strictRejectionError(t)
+	_ = fixture.strictRejectionError(t)
 	fixture.verificationTime(t)
 	fixture.verificationOptions(t)
 	fixture.signingOptions(t)

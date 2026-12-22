@@ -145,7 +145,8 @@ type CavageSigner struct {
 	Now func() time.Time
 }
 
-// NewCavageSigner returns a new [CavageSigner].
+// NewCavageSigner returns a [CavageSigner] that, like the zero value, reads the
+// clock with [time.Now].
 func NewCavageSigner() *CavageSigner {
 	return &CavageSigner{Now: time.Now}
 }
@@ -664,9 +665,9 @@ func setCavageSignature(header http.Header, placement CavageSignaturePlacement, 
 
 func (s *CavageSigner) currentTime() time.Time {
 	if s.Now == nil {
-		return time.Now().UTC()
+		return time.Now()
 	}
-	return s.Now().UTC()
+	return s.Now()
 }
 
 func invalidCavageSigningOptions(format string, args ...any) error {

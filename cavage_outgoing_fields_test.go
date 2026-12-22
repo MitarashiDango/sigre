@@ -216,6 +216,25 @@ func TestCavageRequestSignerRejectsHostWithoutURL(t *testing.T) {
 	}
 }
 
+func TestCavageRequestSignerRejectsHostNotConvertibleToASCII(t *testing.T) {
+	req := &http.Request{
+		Method: "GET",
+		Host:   "xn--é.example",
+		URL:    &url.URL{Scheme: "https", Host: "unused.example", Path: "/"},
+		Header: make(http.Header),
+	}
+	err := NewCavageSigner().SignRequestWithHMAC(
+		req,
+		signingStringHMACSigningKey("unconvertible-host-key"),
+		CavageSignaturePlacementSignature,
+		signingStringOptions([]string{"host"}),
+	)
+	if !errors.Is(err, ErrInvalidHTTPMessage) {
+		t.Fatalf("SignRequestWithHMAC() error = %v, want ErrInvalidHTTPMessage", err)
+	}
+	assertOutgoingHeaderUnchanged(t, req.Header, http.Header{})
+}
+
 func TestCavageRequestSignerRejectsHostUnderNonCanonicalMapKey(t *testing.T) {
 	for _, key := range []string{"host", "HOST", "hOsT"} {
 		t.Run(key, func(t *testing.T) {

@@ -37,8 +37,7 @@ type CavageSigningOptions struct {
 	// case; pseudo-headers such as [CavageExpires] may be listed. A name that is
 	// not a valid field name, is transfer-encoding or trailer, or is already in
 	// the list is rejected. It cannot be combined with
-	// [CavageSigningCompatibility.ExactHeaders] or
-	// [CavageSigningCompatibility.OmitHeaders].
+	// [CavageSigningCompatibility.ExactHeaders].
 	AdditionalHeaders []string
 	// ExpiresAfter sets expires to the current time plus this duration. Whole-second
 	// deadlines use integer notation, and subsecond deadlines use decimal notation.
@@ -58,13 +57,8 @@ type CavageSigningCompatibility struct {
 	// ExactHeaders, when non-nil, completely replaces the effective signed-header
 	// list and causes an explicit headers parameter to be emitted. Names follow
 	// the [CavageSigningOptions.AdditionalHeaders] rules. It must not be empty and
-	// cannot be combined with AdditionalHeaders or [CavageSigningCompatibility.OmitHeaders].
+	// cannot be combined with AdditionalHeaders.
 	ExactHeaders []string
-	// OmitHeaders explicitly omits the headers parameter, so the effective
-	// signed-header list is (created). For a response this matches the strict
-	// default. It cannot be combined with [CavageSigningOptions.AdditionalHeaders]
-	// or [CavageSigningCompatibility.ExactHeaders].
-	OmitHeaders bool
 	// Extension binds an unregistered wire label to one trusted [AlgorithmID].
 	// It cannot be combined with a non-strict [CavageSigningCompatibility.AlgorithmField].
 	Extension *CavageExtensionAlgorithm
@@ -559,21 +553,11 @@ func resolveCavageSigningHeaders(
 		if len(additional) > 0 {
 			return nil, false, invalidCavageSigningOptions("AdditionalHeaders and ExactHeaders cannot be combined")
 		}
-		if compatibility.OmitHeaders {
-			return nil, false, invalidCavageSigningOptions("ExactHeaders and OmitHeaders cannot be combined")
-		}
 		headers, err := normalizeUniqueCavageSigningHeaders(compatibility.ExactHeaders, nil)
 		if err != nil {
 			return nil, false, err
 		}
 		return headers, true, nil
-	}
-
-	if compatibility.OmitHeaders {
-		if len(additional) > 0 {
-			return nil, false, invalidCavageSigningOptions("AdditionalHeaders and OmitHeaders cannot be combined")
-		}
-		return []string{CavageCreated}, false, nil
 	}
 
 	headers := []string{CavageCreated}

@@ -229,43 +229,28 @@ func (v *CavageVerifier) VerifyHMAC(signature *CavageSignature, key HMACVerifica
 
 // KeyID returns the opaque, attacker-controlled keyId parameter.
 func (s *CavageSignature) KeyID() string {
-	if s == nil {
-		return ""
-	}
 	return s.keyID
 }
 
 // Placement returns the actual field from which the Cavage signature was parsed.
 func (s *CavageSignature) Placement() CavageSignaturePlacement {
-	if s == nil {
-		return 0
-	}
 	return s.placement
 }
 
 // AlgorithmLabel returns the exact, case-sensitive wire algorithm label and
 // whether the algorithm parameter was present.
 func (s *CavageSignature) AlgorithmLabel() (string, bool) {
-	if s == nil {
-		return "", false
-	}
 	return s.algorithmLabel, s.algorithmPresent
 }
 
 // Created returns the parsed created time and whether the parameter was present.
 func (s *CavageSignature) Created() (time.Time, bool) {
-	if s == nil {
-		return time.Time{}, false
-	}
 	return s.created, s.createdPresent
 }
 
 // Expires returns the parsed expires time and whether the parameter was present.
 // Fractional seconds are preserved.
 func (s *CavageSignature) Expires() (time.Time, bool) {
-	if s == nil {
-		return time.Time{}, false
-	}
 	return s.expires, s.expiresPresent
 }
 
@@ -273,15 +258,12 @@ func (s *CavageSignature) Expires() (time.Time, bool) {
 // normalized to lower case. If the headers parameter was omitted, the returned
 // list contains only (created).
 func (s *CavageSignature) SignedHeaders() []string {
-	if s == nil {
-		return nil
-	}
 	return append([]string(nil), s.signedHeaders...)
 }
 
 // HeadersExplicit reports whether the wire signature contained a headers parameter.
 func (s *CavageSignature) HeadersExplicit() bool {
-	return s != nil && s.headersExplicit
+	return s.headersExplicit
 }
 
 func newCavageVerificationConfig(opts *CavageVerificationOptions) (cavageVerificationConfig, error) {
@@ -445,8 +427,6 @@ func (v *CavageVerifier) parse(candidate cavageSignatureCandidate, message cavag
 		return nil, fmt.Errorf("%w: failed to create signing string: %v", ErrInvalidHTTPMessage, err)
 	}
 
-	// Check time last, so that Now is called only after every check that does
-	// not depend on the current time has passed.
 	if err := v.checkCavageTimePolicy(params, created, expires, parsedDate); err != nil {
 		return nil, err
 	}

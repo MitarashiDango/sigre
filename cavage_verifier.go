@@ -629,9 +629,9 @@ func resolveCavageSignedFields(message cavageReceivedMessage, signedHeaders []st
 
 func (v *CavageVerifier) currentTime() time.Time {
 	if v.config.now == nil {
-		return time.Now().UTC()
+		return time.Now()
 	}
-	return v.config.now().UTC()
+	return v.config.now()
 }
 
 func validateVerificationMetadata(signature *CavageSignature, metadata TrustedKeyMetadata) (algorithmDefinition, error) {

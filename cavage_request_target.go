@@ -54,7 +54,7 @@ func receivedCavageRequestTarget(req *http.Request) (string, error) {
 		}
 		return cavageRequestTargetFromURL(req.URL)
 	}
-	return "", fmt.Errorf("%w: authority-form request-target does not define the :path required by %s", ErrInvalidHTTPMessage, CavageRequestTarget)
+	return "", fmt.Errorf("%w: the :path required by %s cannot be derived from request-target", ErrInvalidHTTPMessage, CavageRequestTarget)
 }
 
 // associatedRequestMethod uses the same client-side branch as associatedCavageRequestTarget:

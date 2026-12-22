@@ -126,10 +126,6 @@ func parseCavageParams(input string) (*cavageParams, error) {
 			return nil, err
 		}
 		pos = next
-		segment = trimCavageOWS(segment)
-		if segment == "" {
-			continue
-		}
 
 		name, valueStart, wellFormedName := parseCavageAuthParamName(segment)
 		if !wellFormedName {
@@ -228,14 +224,15 @@ func nextCavageAuthParam(input string, start int) (segment string, next int, err
 }
 
 func parseCavageAuthParamName(segment string) (name string, valueStart int, wellFormed bool) {
-	pos := 0
+	nameStart := skipCavageOWS(segment, 0)
+	pos := nameStart
 	for pos < len(segment) && isCavageTokenByte(segment[pos]) {
 		pos++
 	}
-	if pos == 0 {
+	if pos == nameStart {
 		return "", 0, false
 	}
-	name = segment[:pos]
+	name = segment[nameStart:pos]
 	pos = skipCavageOWS(segment, pos)
 	if pos >= len(segment) || segment[pos] != '=' {
 		return name, 0, false
@@ -282,7 +279,7 @@ func unquoteCavageQuotedString(segment string, start int) (value string, next in
 			return sb.String(), pos + 1
 		case '\\':
 			if sb.Len() == 0 {
-				sb.Grow(len(segment) - valueStart)
+				sb.Grow(strings.LastIndexByte(segment, '"') - valueStart)
 			}
 			sb.WriteString(segment[last:pos])
 			sb.WriteByte(segment[pos+1])

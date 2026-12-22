@@ -1147,19 +1147,37 @@ func FuzzCavageVerifierParseRequest(f *testing.F) {
 	f.Add(`keyId="key",signature="c2ln",algorithm="hs2019",headers="(expires)",expires=1.1234567890`)
 	f.Add(`keyId="key",signature="c2ln",algorithm="hs2019",headers="x-test",expires=-0.0000000000`)
 	f.Add(`keyId="key",signature="c2ln",algorithm="hs2019",headers="x-test",expires=1.12345678910`)
+	f.Add(`keyId="key",signature="c2ln",headers="(created) (expires) x-test",created=1,expires=9999999999.5`)
 	f.Add("")
 	f.Fuzz(func(t *testing.T, parameters string) {
-		verifier, err := sigre.NewCavageVerifier(nil)
+		verifier, err := sigre.NewCavageVerifier(&sigre.CavageVerificationOptions{
+			Now: func() time.Time { return testFixedTime },
+		})
 		if err != nil {
 			t.Fatalf("NewCavageVerifier() failed: %v", err)
 		}
 		req := rawVerifierPolicyRequest(parameters)
-		_, err = verifier.ParseRequest(req)
+		signature, err := verifier.ParseRequest(req)
 		if err != nil {
 			var packageError *sigre.Error
 			if !errors.As(err, &packageError) {
 				t.Fatalf("ParseRequest() returned an unwrapped error: %v", err)
 			}
+			if signature != nil {
+				t.Fatalf("ParseRequest() returned a signature with error %v", err)
+			}
+			return
+		}
+
+		headers := signature.SignedHeaders()
+		if signature.KeyID() == "" || len(headers) == 0 {
+			t.Fatalf("ParseRequest() accepted KeyID %q and signed headers %q", signature.KeyID(), headers)
+		}
+		if _, present := signature.Created(); !present && slices.Contains(headers, sigre.CavageCreated) {
+			t.Fatal("ParseRequest() accepted signed (created) without a created parameter")
+		}
+		if _, present := signature.Expires(); !present && slices.Contains(headers, sigre.CavageExpires) {
+			t.Fatal("ParseRequest() accepted signed (expires) without an expires parameter")
 		}
 	})
 }

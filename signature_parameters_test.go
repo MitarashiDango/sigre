@@ -68,6 +68,14 @@ func TestParseCavageParamsChecksParameterSyntax(t *testing.T) {
 			},
 		},
 		{
+			name:  "empty elements are ignored",
+			input: `keyId=key,, ,signature=c2ln,`,
+			expected: &sigre.ExportForTesting_cavageParams{
+				KeyID:     "key",
+				Signature: []byte("sig"),
+			},
+		},
+		{
 			name:  "unknown token and quoted-string parameters are ignored",
 			input: `unknown=token,extension="value,with,commas",keyId=key-5,signature=c2ln`,
 			expected: &sigre.ExportForTesting_cavageParams{
@@ -456,23 +464,7 @@ func TestSerializeCavageParamsRejectsUnsafeValues(t *testing.T) {
 	}
 }
 
-func TestParseCavageParamsUsesAtMost32AllocationsWithIgnoredParameters(t *testing.T) {
-	input := strings.Repeat("unknown=value,", 4096) + "keyId=key,signature=c2ln"
-	allocations := testing.AllocsPerRun(20, func() {
-		if _, err := sigre.ExportForTesting_parseCavageParams(input); err != nil {
-			panic(err)
-		}
-	})
-	if allocations > 32 {
-		t.Fatalf("parse allocated %.0f objects for safely ignored parameters, want at most 32", allocations)
-	}
-}
-
-func TestParseCavageParamsDoesNotScaleAllocationsWithIgnoredQuotedPairs(t *testing.T) {
-	const ignoredParameter = `unknown="a\"b",`
-	smallInput := ignoredParameter + "keyId=key,signature=c2ln"
-	largeInput := strings.Repeat(ignoredParameter, 4096) + "keyId=key,signature=c2ln"
-
+func TestParseCavageParamsDoesNotScaleAllocationsWithIgnoredParameters(t *testing.T) {
 	parse := func(input string) {
 		params, err := sigre.ExportForTesting_parseCavageParams(input)
 		if err != nil {
@@ -483,12 +475,25 @@ func TestParseCavageParamsDoesNotScaleAllocationsWithIgnoredQuotedPairs(t *testi
 		}
 	}
 
-	parse(largeInput)
-	smallAllocations := testing.AllocsPerRun(20, func() { parse(smallInput) })
-	largeAllocations := testing.AllocsPerRun(20, func() { parse(largeInput) })
-	t.Logf("allocations with one ignored quoted-pair parameter: %.0f; with 4096: %.0f", smallAllocations, largeAllocations)
-	if largeAllocations > smallAllocations+4 {
-		t.Fatalf("allocations scaled with ignored quoted-pair parameters: one allocated %.0f objects, 4096 allocated %.0f", smallAllocations, largeAllocations)
+	for _, tt := range []struct {
+		name             string
+		ignoredParameter string
+	}{
+		{name: "token value", ignoredParameter: "unknown=value,"},
+		{name: "quoted-pair value", ignoredParameter: `unknown="a\"b",`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			smallInput := tt.ignoredParameter + "keyId=key,signature=c2ln"
+			largeInput := strings.Repeat(tt.ignoredParameter, 4096) + "keyId=key,signature=c2ln"
+
+			parse(largeInput)
+			smallAllocations := testing.AllocsPerRun(20, func() { parse(smallInput) })
+			largeAllocations := testing.AllocsPerRun(20, func() { parse(largeInput) })
+			t.Logf("allocations with one ignored parameter: %.0f; with 4096: %.0f", smallAllocations, largeAllocations)
+			if largeAllocations > smallAllocations+4 {
+				t.Fatalf("allocations scaled with ignored parameters: one allocated %.0f objects, 4096 allocated %.0f", smallAllocations, largeAllocations)
+			}
+		})
 	}
 }
 

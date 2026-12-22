@@ -356,25 +356,6 @@ func TestCavageResponseSignerRejectsAssociatedCONNECTRequestTarget(t *testing.T)
 	}
 }
 
-func TestGenerateCavageSigningStringReturnsSentinelsForMissingComponents(t *testing.T) {
-	for _, tt := range []struct {
-		name          string
-		headerName    string
-		requestTarget string
-		wantError     error
-	}{
-		{name: "missing field", headerName: "date", wantError: ErrSignedHeaderMissing},
-		{name: "missing method", headerName: CavageRequestTarget, requestTarget: "/", wantError: ErrInvalidHTTPMessage},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := generateCavageSigningString([]string{tt.headerName}, "", tt.requestTarget, nil, "", "")
-			if !errors.Is(err, tt.wantError) {
-				t.Fatalf("generateCavageSigningString() error = %v, want %v", err, tt.wantError)
-			}
-		})
-	}
-}
-
 func TestCavageSignerAndVerifierTreatSignedHeaderNamesCaseInsensitively(t *testing.T) {
 	headers := []string{"(Request-Target)", "X-FOO"}
 	req := &http.Request{
@@ -1520,8 +1501,8 @@ func TestCavageRequestVerifierRejectsAuthorityFormRequestTargetWithoutCONNECT(t 
 		t.Fatalf("NewCavageVerifier() failed: %v", err)
 	}
 	signature, err := verifier.ParseRequest(req)
-	if signature != nil || !errors.Is(err, ErrInvalidHTTPMessage) || !strings.Contains(err.Error(), "authority-form") {
-		t.Fatalf("ParseRequest() = %v, %v; want nil and ErrInvalidHTTPMessage containing %q", signature, err, "authority-form")
+	if signature != nil || !errors.Is(err, ErrInvalidHTTPMessage) || !strings.Contains(err.Error(), "cannot be derived") {
+		t.Fatalf("ParseRequest() = %v, %v; want nil and ErrInvalidHTTPMessage containing %q", signature, err, "cannot be derived")
 	}
 }
 

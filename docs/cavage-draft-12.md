@@ -88,7 +88,7 @@ return verifier.Verify(signature, verificationKey)
 - `AllowedAlgorithms`: 許可する`AlgorithmID`の集合。1つ以上指定すると、厳格な既定値を置き換えます。`nil`または空の場合は、上表で「可」とした4方式を許可します。
 - `MaxSignatureAge`: 署名された`(created)`からの最大経過時間。ゼロの場合は制限しません。
 - `MaxDateAge`: 署名された単一の`Date`と現在時刻との差の上限。ゼロの場合は制限しません。
-- `Now`: 時刻比較に使う関数。必要な解析ごとに1回だけ呼ばれます。`NewCavageVerifier`と`Verify`では呼ばれません。
+- `Now`: 時刻比較に使う関数。1回の解析につき最大1回呼ばれます。`NewCavageVerifier`と`Verify`では呼ばれません。
 - `Compatibility.AllowedCreatedFutureSkew`: 未来の`(created)`に許容する時刻差。
 - `Compatibility.AllowedExpiredSkew`: 過去の`(expires)`に許容する時刻差。
 

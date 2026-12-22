@@ -77,10 +77,8 @@ type CavageVerificationOptions struct {
 	MaxDateAge time.Duration
 	// Now supplies the current time for the created, expires, and Date checks of
 	// [CavageVerifier.ParseRequest] and [CavageVerifier.ParseResponse]. It is called
-	// at most once per parse, only after all checks that do not depend on the
-	// current time have passed, and only when a created or expires parameter is
-	// present or MaxDateAge is positive. [NewCavageVerifier], [CavageVerifier.Verify],
-	// and [CavageVerifier.VerifyHMAC] never call it. Nil uses [time.Now].
+	// at most once per parse. [NewCavageVerifier], [CavageVerifier.Verify], and
+	// [CavageVerifier.VerifyHMAC] never call it. Nil uses [time.Now].
 	Now func() time.Time
 
 	// Compatibility contains explicit relaxations of the strict draft-12 behavior.

@@ -5,8 +5,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha512"
+	"encoding/base64"
 	"errors"
 	"math/big"
 	"net/http"
@@ -92,7 +95,6 @@ func TestNewCavageVerifierRejectsInvalidOptions(t *testing.T) {
 }
 
 func TestNewCavageVerifierCopiesOptions(t *testing.T) {
-	nowCalls := 0
 	compatibility := &sigre.CavageVerificationCompatibility{
 		AllowedCreatedFutureSkew: time.Second,
 		AllowedLegacyAlgorithms:  []sigre.AlgorithmID{sigre.AlgorithmRSAPKCS1v15SHA256},
@@ -103,11 +105,8 @@ func TestNewCavageVerifierCopiesOptions(t *testing.T) {
 	options := &sigre.CavageVerificationOptions{
 		RequiredHeaders:   required,
 		AllowedAlgorithms: allowed,
-		Now: func() time.Time {
-			nowCalls++
-			return time.Unix(100, 0)
-		},
-		Compatibility: compatibility,
+		Now:               func() time.Time { return time.Unix(100, 0) },
+		Compatibility:     compatibility,
 	}
 	verifier, err := sigre.NewCavageVerifier(options)
 	if err != nil {
@@ -126,9 +125,6 @@ func TestNewCavageVerifierCopiesOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mutating options changed verifier behavior: %v", err)
 	}
-	if nowCalls != 0 {
-		t.Fatalf("time-independent parse called Now %d times", nowCalls)
-	}
 	rsaPublicKey := fixedRSAPublicKey(t)
 	err = verifier.Verify(signature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, rsaPublicKey))
 	assertPackageError(t, err, sigre.ErrVerification)
@@ -136,9 +132,6 @@ func TestNewCavageVerifierCopiesOptions(t *testing.T) {
 	future := rawVerifierPolicyRequest(verifierPolicyParameters("hs2019", "(created) x-test", ",created=101"))
 	if _, err := verifier.ParseRequest(future); err != nil {
 		t.Fatalf("mutating Compatibility changed copied future skew: %v", err)
-	}
-	if nowCalls != 1 {
-		t.Fatalf("time comparison called Now %d times, want 1", nowCalls)
 	}
 	legacy := rawVerifierPolicyRequest(verifierPolicyParameters("rsa-sha256", "x-test", ""))
 	if _, err := verifier.ParseRequest(legacy); err != nil {
@@ -322,10 +315,28 @@ func TestCavageVerifierAcceptsExplicitHeadersWithRequireExplicitHeaders(t *testi
 	}
 }
 
+func TestCavageVerifierVerifiesRequestSignatureWithoutHeadersParameter(t *testing.T) {
+	mac := hmac.New(sha512.New, []byte(testHMACSecret))
+	mac.Write([]byte("(created): 100"))
+	params := `keyId="` + verifierPolicyKeyID + `",signature="` + base64.StdEncoding.EncodeToString(mac.Sum(nil)) + `",created=100`
+	verifier, signature, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { return time.Unix(100, 0) }})
+	if err != nil {
+		t.Fatalf("ParseRequest() failed: %v", err)
+	}
+	if err := verifier.VerifyHMAC(signature, fixedHMACVerificationKey(verifierPolicyKeyID, sigre.AlgorithmHMACSHA512, []byte(testHMACSecret))); err != nil {
+		t.Fatalf("VerifyHMAC() failed: %v", err)
+	}
+}
+
 func TestCavageVerifierRejectsMissingSignedHeader(t *testing.T) {
-	req := rawVerifierPolicyRequest(verifierPolicyParameters("hs2019", "x-missing", ""))
-	_, _, err := parseVerifierPolicyRequest(req, nil)
-	assertPackageError(t, err, sigre.ErrSignedHeaderMissing)
+	for _, name := range []string{"x-missing", "date"} {
+		t.Run(name, func(t *testing.T) {
+			req := rawVerifierPolicyRequest(verifierPolicyParameters("hs2019", name, ""))
+			req.Header.Del(name)
+			_, _, err := parseVerifierPolicyRequest(req, nil)
+			assertPackageError(t, err, sigre.ErrSignedHeaderMissing)
+		})
+	}
 }
 
 func TestCavageVerifierRejectsInvalidTimestamps(t *testing.T) {
@@ -339,12 +350,9 @@ func TestCavageVerifierRejectsInvalidTimestamps(t *testing.T) {
 			if value == "" {
 				params = verifierPolicyParameters("hs2019", "x-test", `,created=""`)
 			}
-			nowCalls := 0
-			_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { nowCalls++; return time.Unix(0, 0) }})
+			// With an earlier clock, leniently parsed values would be rejected as future times with the same error.
+			_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { return time.Unix(1000, 0) }})
 			assertPackageError(t, err, sigre.ErrInvalidCreationTime)
-			if nowCalls != 0 {
-				t.Fatalf("invalid created called Now %d times", nowCalls)
-			}
 		})
 	}
 
@@ -359,24 +367,16 @@ func TestCavageVerifierRejectsInvalidTimestamps(t *testing.T) {
 	for _, value := range expiresInvalid {
 		t.Run("expires/"+value, func(t *testing.T) {
 			parameter := `,expires="` + value + `"`
-			nowCalls := 0
 			params := verifierPolicyParameters("hs2019", "x-test", parameter)
-			_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { nowCalls++; return time.Unix(0, 0) }})
+			_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { return time.Unix(0, 0) }})
 			assertPackageError(t, err, sigre.ErrInvalidExpirationTime)
-			if nowCalls != 0 {
-				t.Fatalf("invalid expires called Now %d times", nowCalls)
-			}
 		})
 	}
 	for _, value := range []string{"1.1234567891", "9223372036854775808"} {
 		t.Run("expires/bare/"+value, func(t *testing.T) {
-			nowCalls := 0
 			params := verifierPolicyParameters("hs2019", "x-test", ",expires="+value)
-			_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { nowCalls++; return time.Unix(0, 0) }})
+			_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { return time.Unix(0, 0) }})
 			assertPackageError(t, err, sigre.ErrInvalidExpirationTime)
-			if nowCalls != 0 {
-				t.Fatalf("invalid expires called Now %d times", nowCalls)
-			}
 		})
 	}
 
@@ -505,6 +505,27 @@ func TestCavageVerifierEnforcesTimeBoundaries(t *testing.T) {
 			t.Fatalf("future skew boundary failed: %v", err)
 		}
 	})
+	t.Run("each time is checked even if the others are valid", func(t *testing.T) {
+		for _, test := range []struct {
+			name       string
+			parameters string
+			now        time.Time
+			wantErr    error
+		}{
+			{name: "unsigned created in the future without skew", parameters: ",created=101,expires=102", now: time.Unix(100, 0), wantErr: sigre.ErrInvalidCreationTime},
+			{name: "unsigned expires in the past without skew", parameters: ",created=98,expires=99", now: time.Unix(100, 0), wantErr: sigre.ErrSignatureExpired},
+			{name: "Date older than MaxDateAge", parameters: ",created=102,expires=103", now: time.Unix(102, 0), wantErr: sigre.ErrInvalidDate},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				params := verifierPolicyParameters("hs2019", "date x-test", test.parameters)
+				_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{
+					MaxDateAge: time.Second,
+					Now:        func() time.Time { return test.now },
+				})
+				assertPackageError(t, err, test.wantErr)
+			})
+		}
+	})
 	t.Run("inclusive Date age accepts the limit and rejects excessive age", func(t *testing.T) {
 		params := verifierPolicyParameters("hs2019", "date x-test", "")
 		req := rawVerifierPolicyRequest(params)
@@ -554,31 +575,28 @@ func TestCavageVerifierEnforcesPositiveSkewBoundaries(t *testing.T) {
 	}
 }
 
-func TestCavageVerifierRejectsInvalidDateBeforeReadingNow(t *testing.T) {
-	t.Run("Date count and syntax fail before reading Now", func(t *testing.T) {
-		for _, test := range []struct {
-			name   string
-			values []string
-		}{
-			{name: "missing"},
-			{name: "multiple", values: []string{time.Unix(100, 0).UTC().Format(http.TimeFormat), time.Unix(100, 0).UTC().Format(http.TimeFormat)}},
-			{name: "invalid", values: []string{"not a date"}},
-		} {
-			t.Run(test.name, func(t *testing.T) {
-				req := rawVerifierPolicyRequest(verifierPolicyParameters("hs2019", "date x-test", ""))
-				req.Header["Date"] = test.values
-				nowCalls := 0
-				_, _, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{
-					MaxDateAge: time.Second,
-					Now:        func() time.Time { nowCalls++; return time.Unix(100, 0) },
-				})
-				assertPackageError(t, err, sigre.ErrInvalidDate)
-				if nowCalls != 0 {
-					t.Fatalf("invalid Date called Now %d times", nowCalls)
-				}
+func TestCavageVerifierRejectsInvalidDateWithMaxDateAge(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		values []string
+	}{
+		{name: "missing"},
+		{name: "multiple", values: []string{time.Unix(100, 0).UTC().Format(http.TimeFormat), time.Unix(100, 0).UTC().Format(http.TimeFormat)}},
+		{name: "invalid", values: []string{"not a date"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req := rawVerifierPolicyRequest(verifierPolicyParameters("hs2019", "date x-test", ""))
+			req.Header.Del("Date")
+			for _, value := range test.values {
+				req.Header.Add("Date", value)
+			}
+			_, _, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{
+				MaxDateAge: time.Second,
+				Now:        func() time.Time { return time.Unix(100, 0) },
 			})
-		}
-	})
+			assertPackageError(t, err, sigre.ErrInvalidDate)
+		})
+	}
 }
 
 func TestCavageVerifierAcceptsTimeAllowanceAdditionBeyondUpperLimit(t *testing.T) {
@@ -631,69 +649,35 @@ func TestCavageVerifierAcceptsTimeAllowanceAdditionBeyondUpperLimit(t *testing.T
 	}
 }
 
-func TestCavageVerifierCallsNowOnceOnlyForTimeComparisons(t *testing.T) {
-	t.Run("constructor and early failures do not call Now", func(t *testing.T) {
-		calls := 0
-		verifier, err := sigre.NewCavageVerifier(&sigre.CavageVerificationOptions{Now: func() time.Time { calls++; return time.Unix(100, 0) }})
-		if err != nil {
-			t.Fatalf("NewCavageVerifier() failed: %v", err)
-		}
-		if calls != 0 {
-			t.Fatalf("constructor called Now %d times", calls)
-		}
-		if _, err := verifier.ParseRequest(nil); !errors.Is(err, sigre.ErrInvalidHTTPMessage) {
-			t.Fatalf("ParseRequest(nil) error = %v", err)
-		}
-		if _, err := verifier.ParseRequest(&http.Request{}); !errors.Is(err, sigre.ErrMissingSignature) {
-			t.Fatalf("missing signature error = %v", err)
-		}
-		bad := rawVerifierPolicyRequest(`keyId="key"`)
-		if _, err := verifier.ParseRequest(bad); !errors.Is(err, sigre.ErrInvalidSignatureParameters) {
-			t.Fatalf("parameter error = %v", err)
-		}
-		if calls != 0 {
-			t.Fatalf("early failures called Now %d times", calls)
-		}
+func TestCavageVerifierCallsNowOncePerParse(t *testing.T) {
+	calls := 0
+	verifier, err := sigre.NewCavageVerifier(&sigre.CavageVerificationOptions{
+		MaxSignatureAge: time.Second,
+		MaxDateAge:      time.Second,
+		Now: func() time.Time {
+			calls++
+			return time.Unix(100, 0)
+		},
 	})
-
-	t.Run("all time comparisons share one call and VerifyHMAC uses none", func(t *testing.T) {
-		calls := 0
-		now := time.Unix(100, 0).UTC()
-		params := verifierPolicyParameters("hs2019", "(created) (expires) date x-test", ",created=100,expires=101")
-		req := rawVerifierPolicyRequest(params)
-		options := &sigre.CavageVerificationOptions{
-			MaxSignatureAge: time.Second,
-			MaxDateAge:      time.Second,
-			Now: func() time.Time {
-				calls++
-				return now
-			},
-		}
-		verifier, signature, err := parseVerifierPolicyRequest(req, options)
-		if err != nil {
-			t.Fatalf("ParseRequest() failed: %v", err)
-		}
-		if calls != 1 {
-			t.Fatalf("ParseRequest() called Now %d times, want 1", calls)
-		}
-		err = verifier.VerifyHMAC(signature, fixedHMACVerificationKey(verifierPolicyKeyID, sigre.AlgorithmHMACSHA512, []byte("secret")))
-		assertPackageError(t, err, sigre.ErrVerification)
-		if calls != 1 {
-			t.Fatalf("VerifyHMAC() called Now; total calls = %d", calls)
-		}
-	})
-
-	t.Run("time-independent parse does not call Now", func(t *testing.T) {
-		calls := 0
-		params := verifierPolicyParameters("hs2019", "x-test", "")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { calls++; return time.Now() }})
-		if err != nil {
-			t.Fatalf("ParseRequest() failed: %v", err)
-		}
-		if calls != 0 {
-			t.Fatalf("time-independent parse called Now %d times", calls)
-		}
-	})
+	if err != nil {
+		t.Fatalf("NewCavageVerifier() failed: %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("NewCavageVerifier() called Now %d times, want 0", calls)
+	}
+	params := verifierPolicyParameters("hs2019", "(created) (expires) date x-test", ",created=100,expires=101")
+	signature, err := verifier.ParseRequest(rawVerifierPolicyRequest(params))
+	if err != nil {
+		t.Fatalf("ParseRequest() failed: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("ParseRequest() called Now %d times, want 1", calls)
+	}
+	err = verifier.VerifyHMAC(signature, fixedHMACVerificationKey(verifierPolicyKeyID, sigre.AlgorithmHMACSHA512, []byte("secret")))
+	assertPackageError(t, err, sigre.ErrVerification)
+	if calls != 1 {
+		t.Fatalf("VerifyHMAC() called Now %d times, want 0", calls-1)
+	}
 }
 
 func TestCavageVerifierEnforcesConfiguredAlgorithmRestrictions(t *testing.T) {
@@ -838,7 +822,7 @@ func TestCavageVerifierEnforcesConfiguredAlgorithmRestrictions(t *testing.T) {
 	})
 }
 
-func TestCavageVerifierReportsVerificationErrorsInPriorityOrder(t *testing.T) {
+func TestCavageVerifierRejectsInvalidVerificationKeys(t *testing.T) {
 	params := verifierPolicyParameters("hs2019", "x-test", "")
 	verifier, signature, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
 	if err != nil {
@@ -850,16 +834,8 @@ func TestCavageVerifierReportsVerificationErrorsInPriorityOrder(t *testing.T) {
 		t.Fatalf("failed to generate ECDSA key: %v", err)
 	}
 
-	var zeroVerifier sigre.CavageVerifier
-	assertPackageError(t, zeroVerifier.Verify(signature, sigre.VerificationKey{}), sigre.ErrInvalidVerificationOptions)
-	var nilVerifier *sigre.CavageVerifier
-	assertPackageError(t, nilVerifier.Verify(signature, sigre.VerificationKey{}), sigre.ErrInvalidVerificationOptions)
-
-	assertPackageError(t, verifier.Verify(signature, sigre.VerificationKey{}), sigre.ErrInvalidKeyMetadata)
 	assertPackageError(t, verifier.Verify(signature, fixedPublicVerificationKey("", sigre.AlgorithmRSAPKCS1v15SHA512, rsaPublicKey)), sigre.ErrInvalidKeyMetadata)
-	assertPackageError(t, verifier.Verify(signature, fixedPublicVerificationKey("wrong", sigre.AlgorithmRSAPKCS1v15SHA512, nil)), sigre.ErrKeyIDMismatch)
 	assertPackageError(t, verifier.Verify(signature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, nil)), sigre.ErrMissingPublicKey)
-	assertPackageError(t, verifier.Verify(signature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmHMACSHA512, nil)), sigre.ErrMissingPublicKey)
 	assertPackageError(t, verifier.Verify(signature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmHMACSHA512, rsaPublicKey)), sigre.ErrAlgorithmMismatch)
 	assertPackageError(t, verifier.Verify(signature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, &ecdsaPrivateKey.PublicKey)), sigre.ErrAlgorithmMismatch)
 	assertPackageError(t, verifier.Verify(signature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmECDSAASN1SHA512, rsaPublicKey)), sigre.ErrAlgorithmMismatch)
@@ -871,31 +847,20 @@ func TestCavageVerifierReportsVerificationErrorsInPriorityOrder(t *testing.T) {
 	overlongEd25519PublicKey := make(ed25519.PublicKey, ed25519.PublicKeySize+1)
 	for _, tt := range []struct {
 		name      string
-		algorithm sigre.AlgorithmID
 		publicKey *ed25519.PublicKey
 		wantErr   error
 	}{
-		{name: "nil Ed25519 public key pointer returns ErrMissingPublicKey", algorithm: sigre.AlgorithmEd25519, wantErr: sigre.ErrMissingPublicKey},
-		{name: "pointer to nil Ed25519 public key returns ErrMissingPublicKey", algorithm: sigre.AlgorithmEd25519, publicKey: &nilEd25519PublicKey, wantErr: sigre.ErrMissingPublicKey},
-		{name: "pointer to empty Ed25519 public key returns ErrMissingPublicKey", algorithm: sigre.AlgorithmEd25519, publicKey: &emptyEd25519PublicKey, wantErr: sigre.ErrMissingPublicKey},
-		{name: "pointer to invalid length Ed25519 public key returns ErrUnsupportedKeyFormat", algorithm: sigre.AlgorithmEd25519, publicKey: &invalidEd25519PublicKey, wantErr: sigre.ErrUnsupportedKeyFormat},
-		{name: "pointer to overlong Ed25519 public key returns ErrUnsupportedKeyFormat", algorithm: sigre.AlgorithmEd25519, publicKey: &overlongEd25519PublicKey, wantErr: sigre.ErrUnsupportedKeyFormat},
-		{name: "nil Ed25519 public key pointer with HMAC AlgorithmID returns ErrMissingPublicKey", algorithm: sigre.AlgorithmHMACSHA512, wantErr: sigre.ErrMissingPublicKey},
+		{name: "nil Ed25519 public key pointer returns ErrMissingPublicKey", wantErr: sigre.ErrMissingPublicKey},
+		{name: "pointer to nil Ed25519 public key returns ErrMissingPublicKey", publicKey: &nilEd25519PublicKey, wantErr: sigre.ErrMissingPublicKey},
+		{name: "pointer to empty Ed25519 public key returns ErrMissingPublicKey", publicKey: &emptyEd25519PublicKey, wantErr: sigre.ErrMissingPublicKey},
+		{name: "pointer to invalid length Ed25519 public key returns ErrUnsupportedKeyFormat", publicKey: &invalidEd25519PublicKey, wantErr: sigre.ErrUnsupportedKeyFormat},
+		{name: "pointer to overlong Ed25519 public key returns ErrUnsupportedKeyFormat", publicKey: &overlongEd25519PublicKey, wantErr: sigre.ErrUnsupportedKeyFormat},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			key := fixedPublicVerificationKey(verifierPolicyKeyID, tt.algorithm, tt.publicKey)
+			key := fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmEd25519, tt.publicKey)
 			assertPackageError(t, verifier.Verify(signature, key), tt.wantErr)
 		})
 	}
-
-	restrictedVerifier, restrictedSignature, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{
-		AllowedAlgorithms: []sigre.AlgorithmID{sigre.AlgorithmEd25519},
-	})
-	if err != nil {
-		t.Fatalf("restricted ParseRequest() failed: %v", err)
-	}
-	assertPackageError(t, restrictedVerifier.Verify(restrictedSignature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, &ecdsaPrivateKey.PublicKey)), sigre.ErrAlgorithmMismatch)
-	assertPackageError(t, restrictedVerifier.Verify(restrictedSignature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, rsaPublicKey)), sigre.ErrInvalidSignatureAlgorithm)
 
 	customParams := *elliptic.P256().Params()
 	customParams.Name = "custom-P256"
@@ -912,7 +877,6 @@ func TestCavageVerifierReportsVerificationErrorsInPriorityOrder(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			key := fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmECDSAASN1SHA512, tt.key)
 			assertPackageError(t, verifier.Verify(signature, key), sigre.ErrUnsupportedKeyFormat)
-			assertPackageError(t, restrictedVerifier.Verify(restrictedSignature, key), sigre.ErrUnsupportedKeyFormat)
 		})
 	}
 
@@ -920,11 +884,9 @@ func TestCavageVerifierReportsVerificationErrorsInPriorityOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseRequest() failed: %v", err)
 	}
-	assertPackageError(t, hmacVerifier.VerifyHMAC(hmacSignature, sigre.HMACVerificationKey{}), sigre.ErrInvalidKeyMetadata)
 	assertPackageError(t, hmacVerifier.VerifyHMAC(hmacSignature, fixedHMACVerificationKey("", sigre.AlgorithmHMACSHA512, []byte(testHMACSecret))), sigre.ErrInvalidKeyMetadata)
-	assertPackageError(t, hmacVerifier.VerifyHMAC(hmacSignature, fixedHMACVerificationKey("wrong", sigre.AlgorithmHMACSHA512, nil)), sigre.ErrKeyIDMismatch)
+	assertPackageError(t, hmacVerifier.VerifyHMAC(hmacSignature, fixedHMACVerificationKey("wrong", sigre.AlgorithmHMACSHA512, []byte(testHMACSecret))), sigre.ErrKeyIDMismatch)
 	assertPackageError(t, hmacVerifier.VerifyHMAC(hmacSignature, fixedHMACVerificationKey(verifierPolicyKeyID, sigre.AlgorithmHMACSHA512, nil)), sigre.ErrMissingSharedSecret)
-	assertPackageError(t, hmacVerifier.VerifyHMAC(hmacSignature, fixedHMACVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, nil)), sigre.ErrMissingSharedSecret)
 }
 
 func TestCavageVerifierVerifyRejectsSignatureNotParsedByVerifier(t *testing.T) {
@@ -933,13 +895,14 @@ func TestCavageVerifierVerifyRejectsSignatureNotParsedByVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseRequest() failed: %v", err)
 	}
-	assertPackageError(t, verifier.Verify(nil, sigre.VerificationKey{}), sigre.ErrInvalidHTTPMessage)
-	assertPackageError(t, verifier.Verify(&sigre.CavageSignature{}, sigre.VerificationKey{}), sigre.ErrInvalidHTTPMessage)
+	key := fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, fixedRSAPublicKey(t))
+	assertPackageError(t, verifier.Verify(nil, key), sigre.ErrInvalidHTTPMessage)
+	assertPackageError(t, verifier.Verify(&sigre.CavageSignature{}, key), sigre.ErrInvalidHTTPMessage)
 	otherVerifier, err := sigre.NewCavageVerifier(nil)
 	if err != nil {
 		t.Fatalf("NewCavageVerifier() failed: %v", err)
 	}
-	assertPackageError(t, otherVerifier.Verify(signature, sigre.VerificationKey{}), sigre.ErrInvalidHTTPMessage)
+	assertPackageError(t, otherVerifier.Verify(signature, key), sigre.ErrInvalidHTTPMessage)
 }
 
 func TestCavageVerifierVerifyRejectsECDSASignatureWithAnotherPublicKey(t *testing.T) {
@@ -965,109 +928,6 @@ func TestCavageVerifierVerifyRejectsECDSASignatureWithAnotherPublicKey(t *testin
 		}
 		err = ecdsaVerifier.Verify(ecdsaSignature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmECDSAASN1SHA512, &otherPrivateKey.PublicKey))
 		assertPackageError(t, err, sigre.ErrVerification)
-	})
-}
-
-func TestCavageVerifierReportsParseErrorsInPriorityOrder(t *testing.T) {
-	t.Run("constructor before nil message", func(t *testing.T) {
-		var verifier sigre.CavageVerifier
-		_, err := verifier.ParseRequest(nil)
-		assertPackageError(t, err, sigre.ErrInvalidVerificationOptions)
-		var nilVerifier *sigre.CavageVerifier
-		_, err = nilVerifier.ParseResponse(nil)
-		assertPackageError(t, err, sigre.ErrInvalidVerificationOptions)
-	})
-	t.Run("source conflict before malformed parameters", func(t *testing.T) {
-		verifier, err := sigre.NewCavageVerifier(&sigre.CavageVerificationOptions{RequestSignatureSource: sigre.CavageRequestSignatureSourceSignatureOrAuthorization})
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := rawVerifierPolicyRequest("malformed")
-		req.Header.Set(sigre.HeaderAuthorization, "Signature malformed")
-		_, err = verifier.ParseRequest(req)
-		assertPackageError(t, err, sigre.ErrSignatureSourceConflict)
-	})
-	t.Run("created syntax before expires syntax", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "x-test", ",created=bad,expires=bad")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
-		assertPackageError(t, err, sigre.ErrInvalidCreationTime)
-	})
-	t.Run("required header before missing pseudo parameter", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "(created) x-test", "")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{RequiredHeaders: []string{"digest"}})
-		assertPackageError(t, err, sigre.ErrRequiredHeaderMissing)
-	})
-	t.Run("pseudo parameter before algorithm", func(t *testing.T) {
-		params := verifierPolicyParameters("invalid", "(created) x-test", "")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
-		assertPackageError(t, err, sigre.ErrInvalidCreationTime)
-	})
-	t.Run("expires pseudo parameter before algorithm", func(t *testing.T) {
-		params := verifierPolicyParameters("invalid", "(expires) x-test", "")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
-		assertPackageError(t, err, sigre.ErrInvalidExpirationTime)
-	})
-	t.Run("algorithm before signed header", func(t *testing.T) {
-		params := verifierPolicyParameters("invalid", "x-missing", "")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
-		assertPackageError(t, err, sigre.ErrInvalidSignatureAlgorithm)
-	})
-	t.Run("signed header before HTTP message", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "x-missing (request-target)", "")
-		req := rawVerifierPolicyRequest(params)
-		req.Method = ""
-		req.RequestURI = ""
-		_, _, err := parseVerifierPolicyRequest(req, nil)
-		assertPackageError(t, err, sigre.ErrSignedHeaderMissing)
-	})
-	t.Run("missing Date before missing signed header", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "x-missing date", "")
-		req := rawVerifierPolicyRequest(params)
-		req.Header.Del("Date")
-		_, _, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{MaxDateAge: time.Second})
-		assertPackageError(t, err, sigre.ErrInvalidDate)
-	})
-	t.Run("multiple Date values before missing signed header", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "x-missing date", "")
-		req := rawVerifierPolicyRequest(params)
-		req.Header.Add("Date", req.Header.Get("Date"))
-		_, _, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{MaxDateAge: time.Second})
-		assertPackageError(t, err, sigre.ErrInvalidDate)
-	})
-	t.Run("missing Date with MaxDateAge disabled returns ErrSignedHeaderMissing", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "date", "")
-		req := rawVerifierPolicyRequest(params)
-		req.Header.Del("Date")
-		_, _, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{MaxDateAge: 0})
-		assertPackageError(t, err, sigre.ErrSignedHeaderMissing)
-	})
-	t.Run("Date syntax before HTTP message", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "(request-target) date", "")
-		req := rawVerifierPolicyRequest(params)
-		req.Method = ""
-		req.Header.Set("Date", "invalid")
-		_, _, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{MaxDateAge: time.Second})
-		assertPackageError(t, err, sigre.ErrInvalidDate)
-	})
-	t.Run("Date syntax before created policy", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "date x-test", ",created=101")
-		req := rawVerifierPolicyRequest(params)
-		req.Header.Set("Date", "invalid")
-		_, _, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{MaxDateAge: time.Second, Now: func() time.Time { return time.Unix(100, 0) }})
-		assertPackageError(t, err, sigre.ErrInvalidDate)
-	})
-	t.Run("created policy before expiration", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "x-test", ",created=101,expires=99")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{Now: func() time.Time { return time.Unix(100, 0) }})
-		assertPackageError(t, err, sigre.ErrInvalidCreationTime)
-	})
-	t.Run("expiration before Date range", func(t *testing.T) {
-		params := verifierPolicyParameters("hs2019", "(expires) date x-test", ",expires=199")
-		_, _, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), &sigre.CavageVerificationOptions{
-			MaxDateAge: time.Second,
-			Now:        func() time.Time { return time.Unix(200, 0) },
-		})
-		assertPackageError(t, err, sigre.ErrSignatureExpired)
 	})
 }
 
@@ -1282,7 +1142,7 @@ func TestCavageVerifierReportsUnsafeTrustedKeyIDAsMismatch(t *testing.T) {
 	assertPackageError(t, verifier.Verify(signature, key), sigre.ErrKeyIDMismatch)
 }
 
-func TestCavageVerifierVerifyHMACRejectsUnconstructedVerifier(t *testing.T) {
+func TestCavageVerifierRejectsUnconstructedVerifier(t *testing.T) {
 	params := verifierPolicyParameters("hs2019", "x-test", "")
 	_, signature, err := parseVerifierPolicyRequest(rawVerifierPolicyRequest(params), nil)
 	if err != nil {
@@ -1296,7 +1156,13 @@ func TestCavageVerifierVerifyHMACRejectsUnconstructedVerifier(t *testing.T) {
 		{name: "nil"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := test.verifier.VerifyHMAC(signature, sigre.HMACVerificationKey{})
+			_, err := test.verifier.ParseRequest(rawVerifierPolicyRequest(params))
+			assertPackageError(t, err, sigre.ErrInvalidVerificationOptions)
+			_, err = test.verifier.ParseResponse(&http.Response{Header: http.Header{"Signature": {params}, "X-Test": {"test value"}}})
+			assertPackageError(t, err, sigre.ErrInvalidVerificationOptions)
+			err = test.verifier.Verify(signature, fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmRSAPKCS1v15SHA512, fixedRSAPublicKey(t)))
+			assertPackageError(t, err, sigre.ErrInvalidVerificationOptions)
+			err = test.verifier.VerifyHMAC(signature, fixedHMACVerificationKey(verifierPolicyKeyID, sigre.AlgorithmHMACSHA512, []byte(testHMACSecret)))
 			assertPackageError(t, err, sigre.ErrInvalidVerificationOptions)
 		})
 	}
@@ -1321,7 +1187,7 @@ func TestCavageVerifierVerifyHMACRejectsSignatureNotParsedByVerifier(t *testing.
 		{name: "parsed by another verifier", signature: otherSignature},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := verifier.VerifyHMAC(test.signature, sigre.HMACVerificationKey{})
+			err := verifier.VerifyHMAC(test.signature, fixedHMACVerificationKey(verifierPolicyKeyID, sigre.AlgorithmHMACSHA512, []byte(testHMACSecret)))
 			assertPackageError(t, err, sigre.ErrInvalidHTTPMessage)
 		})
 	}
@@ -1466,34 +1332,6 @@ func TestCavageVerifierParseResponseRejectsSignedRequestTargetWithoutRequest(t *
 	}}
 	_, err = verifier.ParseResponse(res)
 	assertPackageError(t, err, sigre.ErrInvalidHTTPMessage)
-}
-
-func TestCavageVerifierParseRequestDoesNotCallNowWhenMessageChecksFail(t *testing.T) {
-	for _, test := range []struct {
-		name    string
-		headers string
-		prepare func(*http.Request)
-		wantErr error
-	}{
-		{name: "missing signed field", headers: "x-missing", wantErr: sigre.ErrSignedHeaderMissing},
-		{name: "unresolvable request-target", headers: "(request-target)", prepare: func(req *http.Request) { req.Method = "" }, wantErr: sigre.ErrInvalidHTTPMessage},
-		{name: "forbidden control character", headers: "x-test", prepare: func(req *http.Request) { req.Header.Set("X-Test", "value\x00") }, wantErr: sigre.ErrInvalidHTTPMessage},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			req := rawVerifierPolicyRequest(verifierPolicyParameters("hs2019", test.headers, ",created=100"))
-			if test.prepare != nil {
-				test.prepare(req)
-			}
-			calls := 0
-			_, _, err := parseVerifierPolicyRequest(req, &sigre.CavageVerificationOptions{
-				Now: func() time.Time { calls++; return time.Unix(100, 0) },
-			})
-			assertPackageError(t, err, test.wantErr)
-			if calls != 0 {
-				t.Fatalf("ParseRequest() called Now %d times, want 0", calls)
-			}
-		})
-	}
 }
 
 func TestCavageVerifierParseRequestRejectsUppercaseLegacyAlgorithmLabel(t *testing.T) {

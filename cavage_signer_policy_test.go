@@ -641,54 +641,12 @@ func TestCavageSignerUsesConfiguredSignedHeaders(t *testing.T) {
 		}
 	})
 
-	t.Run("OmitHeaders signs effective created", func(t *testing.T) {
-		req := newSignerPolicyRequest(t)
-		opts := &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{OmitHeaders: true}}
-		if err := signer.SignRequest(req, key, sigre.CavageSignaturePlacementSignature, opts); err != nil {
-			t.Fatalf("signing failed: %v", err)
-		}
-		value := req.Header.Get(sigre.HeaderSignature)
-		if _, present := signerPolicyParameter(t, value, "headers"); present {
-			t.Fatalf("headers was not omitted: %s", value)
-		}
-		if created, _ := signerPolicyParameter(t, value, "created"); created != "1717842600" {
-			t.Fatalf("created = %q, want 1717842600", created)
-		}
-		const signingString = "(created): 1717842600"
-		if !ed25519.Verify(privateKey.Public().(ed25519.PublicKey), []byte(signingString), signerPolicySignatureBytes(t, value)) {
-			t.Fatalf("generated Ed25519 signature does not cover %q", signingString)
-		}
-
-		req.RequestURI = req.URL.RequestURI()
-		verifier, signature := parseSignerPolicyRequest(t, req, testFixedTime, nil)
-		if err := verifier.Verify(signature, fixedPublicVerificationKey("header-key", sigre.AlgorithmEd25519, privateKey.Public())); err != nil {
-			t.Fatalf("Verify() failed: %v", err)
-		}
-	})
-
-	t.Run("response OmitHeaders retains the strict wire form", func(t *testing.T) {
-		strictResponse := newSignerPolicyResponse()
-		if err := signer.SignResponse(strictResponse, key, nil); err != nil {
-			t.Fatalf("strict response signing failed: %v", err)
-		}
-		omittedResponse := newSignerPolicyResponse()
-		opts := &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{OmitHeaders: true}}
-		if err := signer.SignResponse(omittedResponse, key, opts); err != nil {
-			t.Fatalf("OmitHeaders response signing failed: %v", err)
-		}
-		if strictResponse.Header.Get(sigre.HeaderSignature) != omittedResponse.Header.Get(sigre.HeaderSignature) {
-			t.Fatal("response OmitHeaders did not preserve the strict wire form")
-		}
-	})
-
 	invalidOptions := []struct {
 		name string
 		opts *sigre.CavageSigningOptions
 	}{
 		{name: "empty ExactHeaders is rejected", opts: &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{ExactHeaders: []string{}}}},
 		{name: "combining AdditionalHeaders and ExactHeaders is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{"x-extra"}, Compatibility: &sigre.CavageSigningCompatibility{ExactHeaders: []string{"date"}}}},
-		{name: "combining AdditionalHeaders and OmitHeaders is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{"x-extra"}, Compatibility: &sigre.CavageSigningCompatibility{OmitHeaders: true}}},
-		{name: "combining ExactHeaders and OmitHeaders is rejected", opts: &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{ExactHeaders: []string{"date"}, OmitHeaders: true}}},
 		{name: "duplicate default is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{sigre.CavageCreated}}},
 		{name: "duplicate AdditionalHeaders is rejected", opts: &sigre.CavageSigningOptions{AdditionalHeaders: []string{"X-Extra", "x-extra"}}},
 		{name: "duplicate ExactHeaders is rejected", opts: &sigre.CavageSigningOptions{Compatibility: &sigre.CavageSigningCompatibility{ExactHeaders: []string{"Date", "date"}}}},

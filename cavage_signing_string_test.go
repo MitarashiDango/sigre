@@ -1922,7 +1922,7 @@ func TestCavageSignerAndVerifierDefaultEmptyOutgoingMethodToGETForResponseReques
 				if string(signature.signingString) != wantSigningString {
 					t.Fatalf("signing string = %q, want %q", signature.signingString, wantSigningString)
 				}
-				if err := verifier.VerifyHMAC(signature, HMACVerificationKey{Metadata: key.Metadata, Secret: key.Secret}); err != nil {
+				if err := verifier.VerifyHMAC(signature, HMACVerificationKey(key)); err != nil {
 					t.Fatalf("VerifyHMAC() failed: %v", err)
 				}
 				if res.Request != req {

@@ -1,0 +1,25 @@
+version: "2"
+
+linters:
+  exclusions:
+    warn-unused: true
+    rules:
+      # Message bodies in tests are held in memory.
+      - path: _test\.go$
+        linters:
+          - errcheck
+        text: Body\.Close
+      # Tests look up noncanonical header names on purpose.
+      - path: ^cavage_signer_policy_test\.go$
+        linters:
+          - staticcheck
+        text: SA1008
+      # Checking for nil fields and building invalid keys require deprecated fields.
+      - path: (^keys|_test)\.go$
+        linters:
+          - staticcheck
+        text: 'SA1019: \(crypto/ecdsa\.(PrivateKey\)\.D|PublicKey\)\.[XY]) '
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

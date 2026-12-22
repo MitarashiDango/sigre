@@ -8,10 +8,9 @@ import (
 )
 
 type cavageVerifierIdentity struct {
-	// value keeps the struct's size nonzero, so distinct verifiers have distinct
+	// This keeps the struct's size nonzero, so distinct verifiers have distinct
 	// identity pointers. Pointers to separate zero-size variables may be equal.
-	// Keep this field even if static analysis reports it as unused.
-	value byte
+	_ byte
 }
 
 type cavageVerificationConfig struct {

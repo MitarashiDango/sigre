@@ -22,12 +22,13 @@
 //
 // Application policy such as required signed fields and maximum age is
 // configured separately from explicit interoperability relaxations. Package
-// sigre does not compute or verify a body Digest, retrieve keys, validate the
-// relationship between a key and a principal, prevent replay, make
-// authorization decisions, or provide transport security. Callers must perform
-// those operations where their protocol requires them. A network key resolver
-// must constrain schemes and origins, redirects, DNS and IP destinations,
-// timeouts, response sizes, concurrency, caching, and TLS validation.
+// sigre does not compute or verify a body Digest, retrieve keys, check the
+// strength, permitted usage, or revocation of a key, validate the relationship
+// between a key and a principal, prevent replay, make authorization decisions,
+// or provide transport security. Callers must perform those operations where
+// their protocol requires them. A network key resolver must constrain schemes
+// and origins, redirects, DNS and IP destinations, timeouts, response sizes,
+// concurrency, caching, and TLS validation.
 package sigre
 
 const (

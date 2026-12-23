@@ -12,7 +12,7 @@ HTTP リクエスト／レスポンスへの署名付与、および付与され
 
 ## クイックスタート
 
-署名には`CavageSigner`、検証には`CavageVerifier`を使用します。
+署名には `CavageSigner`、検証には `CavageVerifier` を使用します。
 
 ```go
 signer := sigre.NewCavageSigner()
@@ -24,12 +24,15 @@ err := signer.SignRequest(
 )
 ```
 
+サーバーが受信したリクエストの署名は、次のように検証します。`RequiredHeaders` を指定しないと、メソッドとパスが署名対象に含まれていない署名も受理されます。
+
 ```go
-verifier, err := sigre.NewCavageVerifier(nil)
+verifier, err := sigre.NewCavageVerifier(&sigre.CavageVerificationOptions{
+	RequiredHeaders: []string{sigre.CavageRequestTarget},
+})
 if err != nil {
 	return err
 }
-req.RequestURI = req.URL.RequestURI() // テストでサーバー受信後の状態を再現する
 signature, err := verifier.ParseRequest(req)
 if err != nil {
 	return err
@@ -41,7 +44,7 @@ if !ok {
 return verifier.Verify(signature, verificationKey)
 ```
 
-詳しい使い方については、[Cavage draft-12利用ガイド](./docs/cavage-draft-12.md)を参照してください。
+レスポンスへの署名、HMAC、`Digest` の照合、互換性設定などの使い方は、[パッケージの文書](https://pkg.go.dev/github.com/MitarashiDango/sigre)と [`example_test.go`](./example_test.go) の実行例を参照してください。
 
 ## ライセンスは？
 

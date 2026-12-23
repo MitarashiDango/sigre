@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MitarashiDango/sigre"
@@ -291,6 +292,7 @@ func TestCavageVerifierParseRequestEnforcesHeaderRequirements(t *testing.T) {
 		opts *sigre.CavageVerificationOptions
 	}{
 		{name: "RequiredHeaders", opts: &sigre.CavageVerificationOptions{RequiredHeaders: []string{"digest"}}},
+		{name: "RequiredHeaders with (request-target)", opts: &sigre.CavageVerificationOptions{RequiredHeaders: []string{sigre.CavageRequestTarget}}},
 		{name: "RequireExplicitHeaders", opts: &sigre.CavageVerificationOptions{RequireExplicitHeaders: true}},
 	}
 	for _, test := range tests {
@@ -1516,6 +1518,34 @@ func TestCavageVerifierEnforcesExpirationWithExtensionEd25519(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCavageVerifierEnforcesExpirationWithDefaultClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		req := newSignerPolicyRequest(t)
+		privateKey := fixedEd25519PrivateKey(t)
+		signingKey := fixedSigningKey(verifierPolicyKeyID, sigre.AlgorithmEd25519, privateKey)
+		err := sigre.NewCavageSigner().SignRequest(req, signingKey, sigre.CavageSignaturePlacementSignature, &sigre.CavageSigningOptions{
+			AdditionalHeaders: []string{sigre.CavageExpires},
+			ExpiresAfter:      time.Minute,
+		})
+		if err != nil {
+			t.Fatalf("SignRequest() failed: %v", err)
+		}
+
+		verifier, signature, err := parseVerifierPolicyRequest(req, nil)
+		if err != nil {
+			t.Fatalf("ParseRequest() before expiration failed: %v", err)
+		}
+		verificationKey := fixedPublicVerificationKey(verifierPolicyKeyID, sigre.AlgorithmEd25519, privateKey.Public())
+		if err := verifier.Verify(signature, verificationKey); err != nil {
+			t.Fatalf("Verify() failed: %v", err)
+		}
+
+		time.Sleep(2 * time.Minute)
+		_, err = verifier.ParseRequest(req)
+		assertPackageError(t, err, sigre.ErrSignatureExpired)
+	})
 }
 
 func TestCavageVerifierRejectsEd25519PublicKeyWithLegacyRSA(t *testing.T) {

@@ -32,10 +32,10 @@ type VerificationKey struct {
 	// matching Metadata.Algorithm; *[ed25519.PublicKey] is also accepted. A nil
 	// key or a zero-length Ed25519 key causes [ErrMissingPublicKey], a key of
 	// another kind causes [ErrAlgorithmMismatch], and a malformed ECDSA key, an
-	// ECDSA key on a curve that crypto/ecdsa does not support, or an Ed25519 key
-	// of the wrong length causes [ErrUnsupportedKeyFormat]. An RSA key is not
-	// otherwise checked before verification, and a key that crypto/rsa rejects
-	// causes [ErrVerification].
+	// ECDSA key on a curve that [ecdsa.PublicKey.Bytes] does not support, or an
+	// Ed25519 key of the wrong length causes [ErrUnsupportedKeyFormat]. An RSA key
+	// is not otherwise checked before verification, and a key that crypto/rsa
+	// rejects causes [ErrVerification].
 	PublicKey crypto.PublicKey
 }
 
@@ -58,11 +58,11 @@ type SigningKey struct {
 	Metadata TrustedKeyMetadata
 	// PrivateKey is a *[rsa.PrivateKey], *[ecdsa.PrivateKey], or [ed25519.PrivateKey]
 	// matching Metadata.Algorithm; *[ed25519.PrivateKey] is also accepted. An ECDSA
-	// key may use any curve that crypto/ecdsa supports, independent of the hash
-	// selected by Metadata.Algorithm. A nil key or a zero-length Ed25519 key causes
-	// [ErrMissingPrivateKey], a key of another kind causes [ErrAlgorithmMismatch],
-	// and a malformed key or an ECDSA key on a curve that crypto/ecdsa does not
-	// support causes [ErrUnsupportedKeyFormat].
+	// key may use any curve that [ecdsa.PrivateKey.Bytes] supports, independent of
+	// the hash selected by Metadata.Algorithm. A nil key or a zero-length Ed25519
+	// key causes [ErrMissingPrivateKey], a key of another kind causes
+	// [ErrAlgorithmMismatch], and a malformed key or an ECDSA key on any other
+	// curve causes [ErrUnsupportedKeyFormat].
 	PrivateKey crypto.PrivateKey
 }
 
